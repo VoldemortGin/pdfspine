@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pdf_core::geom::{IRect, Matrix};
 use pdf_core::page::Page;
-use pdf_core::{DocumentStore, Limits};
+use pdf_core::{DocumentStore, Limits, ObjRef};
 
 use pdf_image::getpixmap;
 use pdf_image::imagedoc;
@@ -105,26 +105,55 @@ pub fn page_get_pixmap(page: &Page, scale: f64, alpha: bool) -> Result<Pixmap> {
 /// [`Error::Limit`] for an over-large target; propagated decode / parse errors.
 pub fn page_render(page: &Page, args: &RenderArgs) -> Result<Pixmap> {
     let doc = page.document();
-    // Image-only fast path: decode the page's image at native resolution × scale
-    // (the scanned-document optimization). Only used when no clip / Gray-CMYK
-    // conversion is requested, so the fast path's RGB raster matches the request.
+    // Image-only fast path: decode the page's image at its native resolution and
+    // resample it to the page canvas (the scanned-document optimization). Only
+    // used when no clip / Gray-CMYK conversion is requested, so the fast path's
+    // RGB raster matches the request.
     if args.clip.is_none() && args.colorspace == Colorspace::Rgb {
         if let Some(dict) = page.dict() {
             // Classification includes multi-strip scans. The native-raster
             // helper returns only the first image, so those pages need the full
             // renderer to apply each placement and preserve the page bounds.
-            if matches!(
-                getpixmap::classify_page(doc, &dict),
-                getpixmap::PageClass::ImageOnly { refs } if refs.len() == 1
-            ) {
-                if let Ok(pix) = getpixmap::page_pixmap(doc, &dict, args.scale(), args.alpha) {
-                    return Ok(pix);
+            if let getpixmap::PageClass::ImageOnly { refs } = getpixmap::classify_page(doc, &dict) {
+                if let [only] = refs.as_slice() {
+                    // The image raster must be re-based onto the page box before
+                    // the requested scale applies, else the fast path returns the
+                    // image's own resolution instead of the page canvas.
+                    if let Some(scale) = page_relative_scale(page, *only, args.scale()) {
+                        if let Ok(pix) = getpixmap::page_pixmap(doc, &dict, scale, args.alpha) {
+                            return Ok(pix);
+                        }
+                    }
                 }
             }
         }
         // Fall through to the full renderer on any image-only decode failure.
     }
     Ok(render_page(doc, page, &args.to_options())?)
+}
+
+/// Re-bases a single-image fast-path scale onto the page CropBox.
+///
+/// The image-only fast path resamples the image's own raster by one uniform
+/// factor, so it reproduces `get_pixmap` only when that image is drawn to fill
+/// the CropBox: resampling by `cropbox_pt / native_px` and then by the requested
+/// scale yields the page raster (`cropbox × dpi/72`). A different aspect ratio
+/// means the image is cropped or letterboxed — a placement this path cannot
+/// express — so `None` sends the caller to the full renderer.
+fn page_relative_scale(page: &Page, xref: ObjRef, scale: f64) -> Option<f64> {
+    let doc = page.document();
+    let (nw, nh) = getpixmap::image_native_dims(doc, xref)?;
+    let bounds = page.cropbox().normalize();
+    let (pw, ph) = (bounds.width(), bounds.height());
+    if !(pw > 0.0 && ph > 0.0) {
+        return None;
+    }
+    let sx = pw / f64::from(nw);
+    let sy = ph / f64::from(nh);
+    if (sx - sy).abs() > 1e-6 * sx.abs().max(sy.abs()) {
+        return None;
+    }
+    Some(scale * sx)
 }
 
 /// A recorded, replayable page render — the PyMuPDF `DisplayList` (PRD §8.11).

@@ -115,6 +115,20 @@ feature-complete, but the public API and on-disk formats may still change.
   reported `Page.is_image_only == False` and skipped the native-raster
   `get_pixmap` fast path. The classifier now falls back to the guarded
   page-tree inheritance walk.
+- **`Page.get_pixmap(dpi=D)` returns the page canvas on scanned (image-only)
+  pages.** The single-image fast path resampled the embedded image's own raster
+  by `D/72` alone, so a page whose scan is itself 200 dpi came back
+  `native_px × D/72` — a constant 200/72 (≈2.78×) oversize, growing with the
+  embedded resolution, and `dpi=72` returned the raw scan instead of the page
+  box. The fast path now re-bases the raster onto the page CropBox
+  (`cropbox_pt / native_px`) before the requested scale applies, and steps aside
+  to the full renderer when the image does not share the CropBox aspect ratio —
+  a cropped or letterboxed placement this uniform-resample path cannot express.
+  Regression:
+  `image_only_single_image_render_uses_page_canvas`,
+  `image_only_non_filling_image_uses_page_canvas`
+  (`crates/pdf-api/tests/m7_facade.rs`); the multi-strip page-canvas case was
+  already covered.
 
 - **Deep syntactic nesting no longer overflows the stack.** The object parser
   and the content-stream tokenizer descended once per `[` / `<<`, so ~20 000

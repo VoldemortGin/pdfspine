@@ -122,6 +122,23 @@ pub fn page_pixmap(doc: &DocumentStore, page: &Dict, scale: f64, alpha: bool) ->
     Ok(pix)
 }
 
+/// The native pixel dimensions `(width, height)` of the image XObject at `xref`,
+/// read from its `/Width` / `/Height` without decoding the samples. `None` when
+/// `xref` is not an image stream or either dimension is non-positive.
+///
+/// Callers that must relate the image raster to the page box (the `get_pixmap`
+/// image fast path) use this to avoid a decode just to learn the size.
+#[must_use]
+pub fn image_native_dims(doc: &DocumentStore, xref: ObjRef) -> Option<(u32, u32)> {
+    let stream = resolve_stream(doc, xref).ok()?;
+    let w = dict_int(doc, &stream.dict, "Width", "W");
+    let h = dict_int(doc, &stream.dict, "Height", "H");
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    Some((w as u32, h as u32))
+}
+
 /// Nearest-neighbor resamples `pix` by `scale` (>0). Used to honor a
 /// `matrix`/`dpi` scale request minimally (PRD §8.10: "scale the output dims";
 /// affine clip / rotation is the documented partial, deferred refinement).
