@@ -160,6 +160,7 @@ def test_text_layer_profile_blank_page():
         "text_chars": 0,
         "image_coverage": 0.0,
         "drawing_count": 0,
+        "garbled_ratio": 0.0,
         "kind": "blank",
         "needs_ocr": False,
     }
@@ -227,3 +228,80 @@ def test_text_layer_profile_few_paths_is_blank():
     profile = pdfspine.open(stream=_vector_only_pdf(5))[0].get_text_layer_profile()
     assert profile["kind"] == "blank"
     assert profile["needs_ocr"] is False
+
+
+def _garbled_pdf() -> bytes:
+    """单页：Helvetica 的 /Differences 把 A..Z 映射到无 Unicode 含义的 /g1../g26
+    字形名（无 ToUnicode），引擎只能解出 U+FFFD——即 CID 字体缺 ToUnicode 的乱码页。"""
+    names = " ".join(f"/g{i}" for i in range(1, 27))
+    font = (
+        "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
+        f"/Encoding << /Differences [65 {names}] >> >> >>"
+    ).encode()
+    return _build_pdf(
+        [
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+                b"/Resources << " + font + b" >> /Contents 10 0 R >>",
+            ),
+            (
+                10,
+                _stream(
+                    "BT /F1 10 Tf 20 170 Td (ABCDEFGHIJKLMNOPQRSTUVWXYZ ABCDEFG) Tj ET"
+                ),
+            ),
+        ],
+        root=1,
+    )
+
+
+def test_text_layer_profile_undecodable_text_is_garbled():
+    profile = pdfspine.open(stream=_garbled_pdf())[0].get_text_layer_profile()
+    assert profile["text_chars"] >= pdfspine.document.TEXT_LAYER_MIN_CHARS
+    assert profile["garbled_ratio"] == pytest.approx(1.0)
+    assert profile["kind"] == "garbled"
+    assert profile["needs_ocr"] is True
+
+
+def test_text_layer_profile_digital_page_has_no_garbled_chars(doc):
+    assert doc[0].get_text_layer_profile()["garbled_ratio"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("text", "ratio"),
+    [
+        ("", 0.0),
+        ("  \n\t ", 0.0),
+        ("abcd", 0.0),
+        ("ab\ufffd\ufffd", 0.5),
+        ("a\ue000\uf8ff\U000f0000", 0.75),  # BMP 私用区 + 补充私用区
+        ("a\x01\x9f b", 0.5),  # C0 / C1 控制字符；空白不计
+        ("\ud800ab", 1 / 3),  # 孤立代理项
+    ],
+)
+def test_garbled_ratio_definition(text, ratio):
+    assert pdfspine.document._garbled_ratio(text) == pytest.approx(ratio)
+
+
+def test_text_layer_report_summarises_pages(doc):
+    report = doc.get_text_layer_report()
+    assert report == {
+        "pages_total": 4,
+        "kinds": {"text": 2, "scan": 2},
+        "needs_ocr": [2, 3],
+        "garbled": [],
+        "blank": [],
+    }
+
+
+def test_text_layer_report_lists_garbled_and_blank_pages():
+    doc = pdfspine.open(stream=_garbled_pdf())
+    doc.new_page()
+    report = doc.get_text_layer_report()
+    assert report["kinds"] == {"garbled": 1, "blank": 1}
+    assert report["needs_ocr"] == [0]
+    assert report["garbled"] == [0]
+    assert report["blank"] == [1]

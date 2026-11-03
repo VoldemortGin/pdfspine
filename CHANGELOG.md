@@ -27,14 +27,44 @@ feature-complete, but the public API and on-disk formats may still change.
   deterministic text-layer check for OCR routing. It returns `text_chars`
   (non-whitespace characters, invisible `Tr 3` text included),
   `image_coverage` (union of image bboxes clipped to the page / page area,
-  0..1), `drawing_count`, `kind` (`"text"` / `"scan"` / `"mixed"` /
-  `"vector"` / `"blank"`) and `needs_ocr`; `"vector"` flags pages whose text
+  0..1), `drawing_count`, `garbled_ratio`, `kind` (`"text"` / `"scan"` /
+  `"mixed"` / `"garbled"` / `"vector"` / `"blank"`) and `needs_ocr`;
+  `"vector"` flags pages whose text
   was outlined to paths (under 20 chars and at least 50 drawings). Unlike the
   strict `is_image_only`, a scanned page carrying a `re W n` clip, a page number or a watermark is still
-  reported as needing OCR. Thresholds are the module constants
-  `TEXT_LAYER_MIN_CHARS` (20), `SCAN_IMAGE_COVERAGE` (0.5) and
-  `MIXED_MAX_CHARS` (100) and `VECTOR_TEXT_MIN_DRAWINGS` (50) in
-  `pdfspine.document`.
+  reported as needing OCR. `garbled_ratio` is the share of non-whitespace
+  characters that cannot be decoded (U+FFFD — what `.notdef` / unmapped
+  glyphs extract as — private-use incl. supplementary planes, lone
+  surrogates and non-whitespace C0/C1 controls); a page with at
+  least 20 characters and a ratio at or above `GARBLED_RATIO_THRESHOLD` (0.3)
+  is `"garbled"` and needs OCR — typically a CID font without `/ToUnicode`.
+  Thresholds are the module constants
+  `TEXT_LAYER_MIN_CHARS` (20), `SCAN_IMAGE_COVERAGE` (0.5),
+  `MIXED_MAX_CHARS` (100), `GARBLED_RATIO_THRESHOLD` (0.3) and
+  `VECTOR_TEXT_MIN_DRAWINGS` (50) in `pdfspine.document`.
+
+- `Document.get_text_layer_report()` (pdfspine extension): the document-level
+  summary of `get_text_layer_profile()` — `pages_total`, `kinds`
+  (`{kind: count}`) and the 0-based page indices (as `Page.number`) that
+  `needs_ocr`, are `garbled` or are `blank`.
+
+- `Page.to_markdown()` / `Document.to_markdown()` / `save_markdown()` gain
+  `table_format="gfm"|"html"` — `"html"` renders detected tables through
+  `Table.to_html()`, keeping `rowspan` / `colspan` — and
+  `ocr="never"|"auto"` with `ocr_dpi=150`: `"auto"` renders a page whose
+  text layer `needs_ocr` from `get_textpage_ocr(engine="paddle")`, which
+  replaces the native text layer (mixed pages are not merged); OCR errors
+  propagate. The defaults keep the previous output.
+
+### Changed
+
+- **`to_markdown()` follows the engine's column-aware reading order.** It read
+  `get_text("dict", sort=True)`, whose PyMuPDF-compatible `(y0, x0)` block
+  re-sort interleaves the columns of multi-column pages row by row; it now
+  reads `sort=False` (the XY-cut order). Single-column output is unchanged;
+  on the local fixtures 13 of 43 pages change, every one only in paragraph
+  order, and on 240 three-column Federal Register pages no page loses or
+  gains a character (Markdown markup aside).
 
 ### Fixed
 

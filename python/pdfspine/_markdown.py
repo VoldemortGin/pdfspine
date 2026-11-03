@@ -2,25 +2,26 @@
 ``Document.to_markdown`` (pdfspine-original extension, not part of the
 PyMuPDF surface).
 
-The source is ``get_text("dict", sort=True)``: blocks arrive globally
-re-sorted by their bbox ``(y0, x0)``, which overrides the engine's
-column-aware reading order (only ``sort=False`` keeps it), so side-by-side
-columns interleave row by row. Lines are already baseline-clustered, and each
-span carries ``size`` and style ``flags``. This module only classifies and
-renders; it never re-orders content beyond that source sort.
+The source is ``get_text("dict", sort=False)``: blocks arrive in the engine's
+column-aware XY-cut reading order (not the PyMuPDF-compatible ``(y0, x0)``
+re-sort of ``sort=True``, which interleaves side-by-side columns row by row).
+Lines are already baseline-clustered, and each span carries ``size`` and style
+``flags``. This module only classifies and renders; it never re-orders
+content.
 
 Heading levels come from font-size clustering relative to the body size (the
 size class carrying the most characters): every distinct size at or above
 ``body_size * heading_ratio`` becomes a level, largest first. Short all-bold
 runs at body size become the next-deeper level. Ruled tables found by
-``find_tables`` replace the text lines inside their bbox with a GFM table.
+``find_tables`` replace the text lines inside their bbox with a GFM (or, with
+``table_format="html"``, an HTML) table.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Literal, Sequence
 
 _FLAG_ITALIC = 1 << 1
 _FLAG_MONO = 1 << 3
@@ -61,12 +62,21 @@ class MarkdownOptions:
     bold_headings: bool = True
     emphasis: bool = True
     images: bool = False
+    table_format: Literal["gfm", "html"] = "gfm"
+    ocr: Literal["never", "auto"] = "never"
+    ocr_dpi: int = 150
 
     def __post_init__(self) -> None:
         if not 1 <= self.heading_levels <= 6:
             raise ValueError("heading_levels must be between 1 and 6")
         if self.heading_ratio <= 1.0:
             raise ValueError("heading_ratio must be > 1.0")
+        if self.table_format not in ("gfm", "html"):
+            raise ValueError("table_format must be 'gfm' or 'html'")
+        if self.ocr not in ("never", "auto"):
+            raise ValueError("ocr must be 'never' or 'auto'")
+        if self.ocr_dpi <= 0:
+            raise ValueError("ocr_dpi must be > 0")
 
 
 @dataclass(frozen=True)
@@ -80,7 +90,8 @@ class HeadingScale:
 
 @dataclass(frozen=True)
 class TableRegion:
-    """A detected table: its bbox and the GFM rendering that replaces it."""
+    """A detected table: its bbox and the GFM / HTML rendering that replaces
+    it."""
 
     bbox: tuple[float, float, float, float]
     markdown: str
@@ -618,7 +629,7 @@ def render_page(
     """Renders one page's ``dict`` data (plus detected tables) as Markdown.
 
     Text lines whose center lies inside a table bbox are replaced by that
-    table's GFM rendering, emitted where the first such line occurs in reading
+    table's GFM / HTML rendering, emitted where the first such line occurs in reading
     order; tables no line belongs to are appended in top-to-bottom order.
     Blocks are separated by blank lines; the result ends with a newline or is
     ``""`` for a page without content.

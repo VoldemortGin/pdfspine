@@ -13,7 +13,8 @@ import builtins
 import html
 import math
 import os
-from typing import Iterator, Mapping, Sequence
+import unicodedata
+from typing import Iterator, Literal, Mapping, Sequence
 
 from . import _core
 from ._compat_deferred import DEFERRED as _DEFERRED_SYMBOLS
@@ -97,6 +98,34 @@ MIXED_MAX_CHARS = 100
 # 文字已转曲线的纯矢量页：文本层不足而路径数 >= 50 判 "vector"。一行文字转曲后
 # 通常是几十个路径，而少量装饰线 / 表格框达不到这个量级，不会被误判。
 VECTOR_TEXT_MIN_DRAWINGS = 50
+# 不可解码字符（定义见 ``_garbled_ratio``）占可见字符 >= 30% 判 "garbled"：典型是
+# CID 字体缺 /ToUnicode，取出的字符大半是 U+FFFD / 私用区码位，文本层不可引用，
+# 需 OCR。0.3 与 rag-platform ``pdfspine_parser.GARBLED_PAGE_THRESHOLD`` 现用值一致；
+# 零星的私用区图标 / 项目符号远达不到这个比例。
+GARBLED_RATIO_THRESHOLD = 0.3
+
+# 私用区（Co，含补充私用区）、孤立代理项（Cs）。不把未分配（Cn）计为乱码：unicodedata 的判断
+# 随 Python 版本变化，会破坏确定性。
+_UNDECODABLE_CATEGORIES = frozenset({"Co", "Cs"})
+
+
+def _garbled_ratio(text: str) -> float:
+    """非空白字符中不可解码字符的占比，空文本为 0.0。
+
+    不可解码 = U+FFFD（引擎对 ``.notdef`` / 无 Unicode 映射字形的输出）、
+    私用区 U+E000–F8FF 与补充私用区、孤立代理项、以及非空白的
+    C0 / C1 控制字符——rag-platform ``garbled_ratio`` 与 ragspine
+    ``is_garbled_text`` 两处判定的并集，但不含 ragspine 计入的未分配码位（Cn）——``unicodedata`` 对 Cn 的判断随 Python 版本变化，会破坏确定性（Unicode 类别取自 ``unicodedata``）。
+    """
+    total = garbled = 0
+    for ch in text:
+        if ch.isspace():
+            continue
+        total += 1
+        category = unicodedata.category(ch)
+        if ch == "\ufffd" or category in _UNDECODABLE_CATEGORIES or category == "Cc":
+            garbled += 1
+    return garbled / total if total else 0.0
 
 
 def _union_area(rects: list[tuple[float, float, float, float]]) -> float:
@@ -2442,17 +2471,26 @@ class Page:
         - ``text_chars``：文本层非空白字符数（含隐形 Tr3 文本）；
         - ``image_coverage``：图像 bbox 并集面积 / 页面面积，裁到页面内，0..1；
         - ``drawing_count``：矢量路径数（``get_drawings`` 条目数）；
-        - ``kind``：``"text"`` / ``"scan"`` / ``"mixed"`` / ``"vector"`` /
-          ``"blank"``；``"vector"`` 指文字已转曲线的纯矢量页（文本不足 20 字符
-          且路径数 >= ``VECTOR_TEXT_MIN_DRAWINGS``）；
-        - ``needs_ocr``：``kind`` 为 ``"scan"`` / ``"mixed"`` / ``"vector"`` 时
-          为 ``True``。
+        - ``garbled_ratio``：非空白字符中不可解码字符的占比，0..1，无文本为 0.0。
+          不可解码 = U+FFFD（含 ``.notdef`` / 无 Unicode 映射的字形）、私用区
+          U+E000–F8FF 与补充私用区、孤立代理项、非空白的 C0 / C1
+          控制字符；
+        - ``kind``：``"text"`` / ``"scan"`` / ``"mixed"`` / ``"garbled"`` /
+          ``"vector"`` / ``"blank"``；``"garbled"`` 指文本层够长（>= 20 字符）
+          但 ``garbled_ratio >= GARBLED_RATIO_THRESHOLD``（典型：CID 字体缺
+          ``/ToUnicode``）；``"vector"`` 指文字已转曲线的纯矢量页（文本不足 20
+          字符且路径数 >= ``VECTOR_TEXT_MIN_DRAWINGS``）；
+        - ``needs_ocr``：``kind`` 为 ``"scan"`` / ``"mixed"`` / ``"garbled"`` /
+          ``"vector"`` 时为 ``True``。
 
-        阈值见模块常量 ``TEXT_LAYER_MIN_CHARS`` / ``SCAN_IMAGE_COVERAGE`` /
-        ``MIXED_MAX_CHARS`` / ``VECTOR_TEXT_MIN_DRAWINGS``。无文本无图且路径很少的
-        页面判 ``"blank"``。
+        判定顺序：先 scan / mixed（是不是扫描图），再 garbled（文本层是否可信），
+        再 vector / blank / text。阈值见模块常量 ``TEXT_LAYER_MIN_CHARS`` /
+        ``SCAN_IMAGE_COVERAGE`` / ``MIXED_MAX_CHARS`` / ``GARBLED_RATIO_THRESHOLD``
+        / ``VECTOR_TEXT_MIN_DRAWINGS``。无文本无图且路径很少的页面判 ``"blank"``。
         """
-        text_chars = sum(1 for ch in self.get_text("text") if not ch.isspace())
+        text = self.get_text("text")
+        text_chars = sum(1 for ch in text if not ch.isspace())
+        garbled_ratio = _garbled_ratio(text)
         page = self.rect
         page_area = page.width * page.height
         clipped = [
@@ -2475,6 +2513,11 @@ class Page:
         elif text_chars < MIXED_MAX_CHARS and coverage >= SCAN_IMAGE_COVERAGE:
             kind = "mixed"
         elif (
+            text_chars >= TEXT_LAYER_MIN_CHARS
+            and garbled_ratio >= GARBLED_RATIO_THRESHOLD
+        ):
+            kind = "garbled"
+        elif (
             text_chars < TEXT_LAYER_MIN_CHARS
             and drawing_count >= VECTOR_TEXT_MIN_DRAWINGS
         ):
@@ -2487,8 +2530,9 @@ class Page:
             "text_chars": text_chars,
             "image_coverage": coverage,
             "drawing_count": drawing_count,
+            "garbled_ratio": garbled_ratio,
             "kind": kind,
-            "needs_ocr": kind in ("scan", "mixed", "vector"),
+            "needs_ocr": kind in ("scan", "mixed", "garbled", "vector"),
         }
 
     # --- table detection (PRD §7, M7) ---
@@ -2762,11 +2806,15 @@ class Page:
         """The ``dict`` data (reading order) and detected tables feeding
         :meth:`to_markdown`. Image payloads are dropped to keep the data
         light; image blocks themselves are kept only when placeholders are
-        requested."""
+        requested. With ``options.ocr == "auto"`` a page whose text layer
+        ``needs_ocr`` is read from a PaddleOCR text page instead."""
         flags = TEXTFLAGS_DICT
         if not options.images:
             flags &= ~TEXT_PRESERVE_IMAGES
-        data = self.get_text("dict", clip=clip, flags=flags, sort=True)
+        textpage = None
+        if options.ocr == "auto" and self.get_text_layer_profile()["needs_ocr"]:
+            textpage = self.get_textpage_ocr(dpi=options.ocr_dpi, engine="paddle")
+        data = self.get_text("dict", clip=clip, flags=flags, textpage=textpage)
         # The dict is already clipped per character; the bbox filters below
         # stay as an idempotent guard.
         cr = _rt(clip) if clip is not None else None
@@ -2791,7 +2839,12 @@ class Page:
             for table in self.find_tables(strategy=options.table_strategy, clip=clip):
                 bbox = _rt(table.bbox)
                 if table_is_plausible(bbox, table.extract(), page_area):
-                    regions.append(TableRegion(bbox, table.to_markdown()))
+                    rendered = (
+                        table.to_html()
+                        if options.table_format == "html"
+                        else table.to_markdown()
+                    )
+                    regions.append(TableRegion(bbox, rendered))
         return data, regions
 
     def to_markdown(
@@ -2805,12 +2858,17 @@ class Page:
         bold_headings: bool = True,
         emphasis: bool = True,
         images: bool = False,
+        table_format: Literal["gfm", "html"] = "gfm",
+        ocr: Literal["never", "auto"] = "never",
+        ocr_dpi: int = 150,
     ) -> str:
         """The page as Markdown for RAG / LLM pipelines (pdfspine-original
         extension).
 
-        Walks ``get_text("dict", sort=True)`` in the engine's reading order
-        (column-aware; nothing is re-ordered here) and renders:
+        Walks ``get_text("dict")`` (``sort=False``) in the engine's
+        column-aware XY-cut reading order — not the PyMuPDF ``(y0, x0)``
+        re-sort, which interleaves side-by-side columns; nothing is re-ordered
+        here — and renders:
 
         * **Headings** — font sizes are clustered to the nearest half point;
           the class carrying the most characters is the *body size*. Every
@@ -2833,8 +2891,10 @@ class Page:
           first item, in steps of 1.5 × body size) nests up to four levels.
         * **Tables** — with ``tables=True`` every table found by
           :meth:`find_tables` (``table_strategy``; ``"lines"`` by default) is
-          rendered through :meth:`Table.to_markdown` and replaces the text
-          lines inside its bbox at the point of the first such line. Grids
+          rendered through :meth:`Table.to_markdown` (``table_format="gfm"``,
+          the default) or :meth:`Table.to_html` (``table_format="html"``,
+          lossless ``rowspan`` / ``colspan``) and replaces the text lines
+          inside its bbox at the point of the first such line. Grids
           that are not tables — covering nearly the whole page, with fewer
           than two filled cells, or holding a cell of running prose (over 500
           characters) — are ignored and their text stays in the flow.
@@ -2848,6 +2908,16 @@ class Page:
         ``clip`` restricts extraction to a rectangle (handy for cutting running
         headers and footers). Returns ``""`` for a page without content;
         otherwise the text ends with a single newline.
+
+        ``ocr="never"`` (default) only reads the existing text layer, so a
+        scanned page yields ``""``. ``ocr="auto"`` checks
+        :meth:`get_text_layer_profile` and, when it reports ``needs_ocr``
+        (``scan`` / ``mixed`` / ``garbled`` / ``vector``), renders from
+        :meth:`get_textpage_ocr` with ``engine="paddle"`` at ``ocr_dpi``
+        instead: the OCR text page *replaces* the page's text layer (even for
+        ``mixed`` pages — the two are not merged). Table detection still reads
+        the native page. OCR errors (e.g. ``PdfUnsupportedError`` when the
+        engine is unavailable) propagate; they are not swallowed.
 
         >>> import pdfspine
         >>> page = pdfspine.open().new_page(width=300, height=200)
@@ -2867,6 +2937,9 @@ class Page:
             bold_headings=bold_headings,
             emphasis=emphasis,
             images=images,
+            table_format=table_format,
+            ocr=ocr,
+            ocr_dpi=ocr_dpi,
         )
         data, regions = self._markdown_source(clip, options)
         scale = compute_heading_scale([data], options)
@@ -4897,6 +4970,39 @@ class Document:
         ) as output:
             output.write(self.to_html())
 
+    def get_text_layer_report(self) -> dict:
+        """pdfspine 扩展：逐页调用 :meth:`Page.get_text_layer_profile` 的文档级汇总。
+
+        返回 dict：
+
+        - ``pages_total``：页数；
+        - ``kinds``：``{kind: 页数}``，只含出现过的 kind；
+        - ``needs_ocr`` / ``garbled`` / ``blank``：对应页的页号列表，升序。
+
+        页号为 0 基，与 :attr:`Page.number` 及 ``doc[i]`` 下标一致。
+        """
+        kinds: dict[str, int] = {}
+        needs_ocr: list[int] = []
+        garbled: list[int] = []
+        blank: list[int] = []
+        for index in range(len(self)):
+            profile = self[index].get_text_layer_profile()
+            kind = profile["kind"]
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if profile["needs_ocr"]:
+                needs_ocr.append(index)
+            if kind == "garbled":
+                garbled.append(index)
+            elif kind == "blank":
+                blank.append(index)
+        return {
+            "pages_total": len(self),
+            "kinds": kinds,
+            "needs_ocr": needs_ocr,
+            "garbled": garbled,
+            "blank": blank,
+        }
+
     def to_markdown(
         self,
         pages: Sequence[int] | None = None,
@@ -4910,12 +5016,16 @@ class Document:
         bold_headings: bool = True,
         emphasis: bool = True,
         images: bool = False,
+        table_format: Literal["gfm", "html"] = "gfm",
+        ocr: Literal["never", "auto"] = "never",
+        ocr_dpi: int = 150,
     ) -> str:
         """The document (or the 0-based ``pages`` given, in that order) as one
         Markdown string (pdfspine-original extension).
 
         Renders every page like :meth:`Page.to_markdown` with the same
-        options, except that the heading scale — body size and the
+        options (``table_format`` / ``ocr`` / ``ocr_dpi`` included, ``ocr``
+        decided per page), except that the heading scale — body size and the
         size → level mapping — is computed once over all selected pages, so
         a level means the same thing on every page. Non-empty page fragments
         are joined with ``page_separator`` (a horizontal rule by default);
@@ -4930,6 +5040,9 @@ class Document:
             bold_headings=bold_headings,
             emphasis=emphasis,
             images=images,
+            table_format=table_format,
+            ocr=ocr,
+            ocr_dpi=ocr_dpi,
         )
         indices = range(len(self)) if pages is None else [int(p) for p in pages]
         sources = []
@@ -4959,6 +5072,9 @@ class Document:
         bold_headings: bool = True,
         emphasis: bool = True,
         images: bool = False,
+        table_format: Literal["gfm", "html"] = "gfm",
+        ocr: Literal["never", "auto"] = "never",
+        ocr_dpi: int = 150,
     ) -> None:
         """Writes :meth:`to_markdown` (same arguments) to ``path`` using
         UTF-8 and ``\\n`` newlines; I/O errors propagate."""
@@ -4973,6 +5089,9 @@ class Document:
             bold_headings=bold_headings,
             emphasis=emphasis,
             images=images,
+            table_format=table_format,
+            ocr=ocr,
+            ocr_dpi=ocr_dpi,
         )
         with builtins.open(
             os.fspath(path), "w", encoding="utf-8", newline="\n"

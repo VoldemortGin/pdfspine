@@ -347,6 +347,43 @@ def test_table_without_surrounding_text_is_emitted():
     assert md.startswith("| Name | Qty |\n")
 
 
+def _merged_table_page():
+    """3x2 ruled table: the header cell spans both columns, the "Fruit" cell
+    spans the two body rows."""
+    rules = [
+        (72, 200, 272, 200),
+        (72, 230, 272, 230),
+        (172, 260, 272, 260),
+        (72, 290, 272, 290),
+        (72, 200, 72, 290),
+        (272, 200, 272, 290),
+        (172, 230, 172, 290),
+    ]
+    items = [
+        (72, 150, "Before the table.", 12, "helv"),
+        (76, 214, "Fruit inventory", 12, "hebo"),
+        (76, 254, "Fruit", 12, "helv"),
+        (176, 244, "Apple 3", 12, "helv"),
+        (176, 274, "Pear 5", 12, "helv"),
+        (72, 340, "After the table.", 12, "helv"),
+    ]
+    return _page(items, rules=rules)
+
+
+def test_html_table_format_keeps_merged_cells():
+    md = _merged_table_page().to_markdown(table_format="html")
+    before, rest = md.split("<table>", 1)
+    table, after = rest.split("</table>", 1)
+    assert before == "Before the table.\n\n"
+    assert "colspan=" in table and "rowspan=" in table
+    assert "Fruit inventory" in table and "|" not in md
+    assert after == "\n\nAfter the table.\n"
+
+
+def test_gfm_is_the_default_table_format():
+    assert _table_page().to_markdown() == _table_page().to_markdown(table_format="gfm")
+
+
 # ---------------------------------------------------------- inline styles
 
 
@@ -409,7 +446,15 @@ def test_clip_cuts_running_headers():
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"heading_levels": 0}, {"heading_levels": 7}, {"heading_ratio": 1.0}]
+    "kwargs",
+    [
+        {"heading_levels": 0},
+        {"heading_levels": 7},
+        {"heading_ratio": 1.0},
+        {"table_format": "csv"},
+        {"ocr": "always"},
+        {"ocr_dpi": 0},
+    ],
 )
 def test_invalid_options_raise(kwargs):
     with pytest.raises(ValueError):
@@ -476,6 +521,85 @@ def test_document_markdown_forwards_options():
     doc = _multi_page_doc()
     md = doc.to_markdown(heading_levels=1)
     assert "# Document Title" in md and "# Section One" in md and "##" not in md
+
+
+def test_document_markdown_forwards_table_format():
+    doc = pdfspine.open(stream=_merged_table_page().parent.tobytes())
+    assert "colspan=" in doc.to_markdown(table_format="html")
+
+
+# ----------------------------------------------------------- reading order
+
+
+def test_two_columns_follow_engine_reading_order():
+    items = []
+    for i, y in enumerate((100, 160, 220)):
+        items += [
+            (72, y, f"L{i} left column paragraph text here.", 10, "helv"),
+            (72, y + 12, f"continued words of the left para {i}.", 10, "helv"),
+            (320, y, f"R{i} right column paragraph text here.", 10, "helv"),
+            (320, y + 12, f"continued words of the right para {i}.", 10, "helv"),
+        ]
+    md = _page(items).to_markdown()
+    order = [para[:2] for para in md.strip().split("\n\n")]
+    assert order == ["L0", "L1", "L2", "R0", "R1", "R2"]
+
+
+# --------------------------------------------------------------------- ocr
+
+
+def _paddle_available() -> bool:
+    """Whether PaddleOCR is compiled in (same probe as ``test_ocr_paddle``)."""
+    doc = pdfspine.open()
+    page = doc.new_page(width=8.0, height=8.0)
+    page.insert_image((0, 0, 8.0, 8.0), stream=b"\xff" * 192, width=8, height=8)
+    try:
+        doc[0].get_textpage_ocr(dpi=72, engine="paddle")
+    except pdfspine.PdfUnsupportedError:
+        return False
+    return True
+
+
+def _scanned_page() -> pdfspine.Page:
+    """An image-only page: a rendered line of text, pasted back as a bitmap."""
+    src = pdfspine.open().new_page(width=300, height=100)
+    src.insert_text((20, 60), "Hello OCR World 2026", fontsize=24)
+    pix = src.get_pixmap(dpi=150)
+    doc = pdfspine.open()
+    page = doc.new_page(width=300, height=100)
+    page.insert_image(
+        (0, 0, 300, 100), stream=bytes(pix.samples), width=pix.width, height=pix.height
+    )
+    return page
+
+
+def test_scanned_page_without_ocr_is_empty():
+    assert _scanned_page().to_markdown() == ""
+    assert _scanned_page().to_markdown(ocr="never") == ""
+
+
+@pytest.mark.skipif(not _paddle_available(), reason="PaddleOCR not compiled in")
+def test_ocr_auto_reads_scanned_page():
+    md = _scanned_page().to_markdown(ocr="auto")
+    assert "Hello OCR World 2026" in " ".join(md.split())
+
+
+def test_ocr_auto_leaves_text_pages_alone(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("OCR must not run on a page with a usable text layer")
+
+    monkeypatch.setattr(pdfspine.Page, "get_textpage_ocr", fail)
+    page = _page(BODY)
+    assert page.to_markdown(ocr="auto") == page.to_markdown()
+
+
+def test_ocr_errors_propagate(monkeypatch):
+    def fail(*args, **kwargs):
+        raise pdfspine.PdfUnsupportedError("no OCR engine")
+
+    monkeypatch.setattr(pdfspine.Page, "get_textpage_ocr", fail)
+    with pytest.raises(pdfspine.PdfUnsupportedError):
+        _scanned_page().to_markdown(ocr="auto")
 
 
 # ------------------------------------------------------------------ corpus

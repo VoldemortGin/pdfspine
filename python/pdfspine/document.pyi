@@ -1,7 +1,7 @@
 """Type stubs for :mod:`pdfspine.document` (PyMuPDF-compatible wrappers)."""
 
 import os
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any, Iterator, Literal, Mapping, Sequence
 
 from . import _core
 from ._onnx import LayoutBlock
@@ -35,6 +35,7 @@ PDF_PERM_ACCESSIBILITY: int
 TEXT_LAYER_MIN_CHARS: int
 SCAN_IMAGE_COVERAGE: float
 MIXED_MAX_CHARS: int
+GARBLED_RATIO_THRESHOLD: float
 VECTOR_TEXT_MIN_DRAWINGS: int
 
 CS_GRAY: int
@@ -687,6 +688,9 @@ class Page:
         bold_headings: bool = ...,
         emphasis: bool = ...,
         images: bool = ...,
+        table_format: Literal["gfm", "html"] = ...,
+        ocr: Literal["never", "auto"] = ...,
+        ocr_dpi: int = ...,
     ) -> str: ...
     def link_annotations(self) -> tuple[LinkAnnotation, ...]: ...
     def text_in_rect(self, rect: _Rect, *, sort: str = ...) -> str: ...
@@ -1114,6 +1118,7 @@ class Document:
     def get_page_images(self, pno: int, full: bool = ...) -> list[tuple[Any, ...]]: ...
     def get_page_fonts(self, pno: int, full: bool = ...) -> list[tuple[Any, ...]]: ...
     def search_page_for(self, pno: int, text: str, **kw: Any) -> list[Any]: ...
+    def get_text_layer_report(self) -> dict[str, Any]: ...
     def to_html(self) -> str: ...
     def save_html(self, path: str | os.PathLike[str]) -> None: ...
     def to_markdown(
@@ -1129,6 +1134,9 @@ class Document:
         bold_headings: bool = ...,
         emphasis: bool = ...,
         images: bool = ...,
+        table_format: Literal["gfm", "html"] = ...,
+        ocr: Literal["never", "auto"] = ...,
+        ocr_dpi: int = ...,
     ) -> str: ...
     def save_markdown(
         self,
@@ -1144,6 +1152,9 @@ class Document:
         bold_headings: bool = ...,
         emphasis: bool = ...,
         images: bool = ...,
+        table_format: Literal["gfm", "html"] = ...,
+        ocr: Literal["never", "auto"] = ...,
+        ocr_dpi: int = ...,
     ) -> None: ...
     def save(
         self,
