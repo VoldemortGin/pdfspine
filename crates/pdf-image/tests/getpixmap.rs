@@ -170,7 +170,7 @@ fn pixmap_imgonly_008_inherited_resources_image_only() {
         });
     let (doc, page) = first_page_dict(&pdf);
     assert!(
-        page.get(&pdf_core::Name::new("Resources")).is_none(),
+        !page.contains_key(&pdf_core::Name::new("Resources")),
         "fixture leaf must not carry /Resources"
     );
     match classify_page(&doc, &page) {
