@@ -11,6 +11,8 @@ feature-complete, but the public API and on-disk formats may still change.
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-11-03
+
 ### Added
 
 - Fuzzing covers the content, filter and CMap layers: new `fuzz_content`
