@@ -83,6 +83,40 @@ def _raise_deferred(group: str, name: str) -> None:
     )
 
 
+# ``Page.get_text_layer_profile`` 的分类阈值（确定性启发式，零模型、零网络）。
+# 少于 20 个可见字符的文本层连一句话都不够，典型是扫描页上的页码 / 页眉 / 水印，
+# 不能当作可用正文。
+TEXT_LAYER_MIN_CHARS = 20
+# 图像并集覆盖页面一半以上即视为"以位图为主体"的页面；整页扫描通常 ≈1.0，
+# 正文里的插图 / 图表很少超过一半。
+SCAN_IMAGE_COVERAGE = 0.5
+# 位图为主体、文本又不足 100 字符时判 "mixed"：扫描图 + 页码 / 水印 / 少量批注，
+# 文本层远不足以代表正文，仍需 OCR。带隐形 Tr3 OCR 文本层的 PDF 通常每页数百
+# 字符以上，会落到 "text"。
+MIXED_MAX_CHARS = 100
+# 文字已转曲线的纯矢量页：文本层不足而路径数 >= 50 判 "vector"。一行文字转曲后
+# 通常是几十个路径，而少量装饰线 / 表格框达不到这个量级，不会被误判。
+VECTOR_TEXT_MIN_DRAWINGS = 50
+
+
+def _union_area(rects: list[tuple[float, float, float, float]]) -> float:
+    """轴对齐矩形并集面积（坐标压缩，精确且确定）。"""
+    rects = [r for r in rects if r[2] > r[0] and r[3] > r[1]]
+    if not rects:
+        return 0.0
+    xs = sorted({x for r in rects for x in (r[0], r[2])})
+    area = 0.0
+    for xa, xb in zip(xs, xs[1:]):
+        spans = sorted((r[1], r[3]) for r in rects if r[0] <= xa and r[2] >= xb)
+        covered, end = 0.0, -math.inf
+        for y0, y1 in spans:
+            if y1 > end:
+                covered += y1 - max(y0, end)
+                end = y1
+        area += covered * (xb - xa)
+    return area
+
+
 _OCR_MODELS_ENV = "PDFSPINE_OCR_MODELS"
 # The OCR inference lives in the sibling ``ocrspine`` crate, whose ``models_dir()``
 # reads ``OCRSPINE_MODELS``. We mirror the resolved pdfspine model directory into
@@ -2398,6 +2432,64 @@ class Page:
     def is_image_only(self) -> bool:
         """Whether the page is image-only (in scope for ``get_pixmap``)."""
         return self._page.is_image_only
+
+    def get_text_layer_profile(self) -> dict:
+        """pdfspine 扩展：宽容地判断页面文本层是否可用、是否需要 OCR。
+
+        与严格白名单语义的 :attr:`is_image_only`（服务渲染快速路径）不同，本方法
+        容忍扫描页上的裁剪路径、页码文字等杂质。返回 dict：
+
+        - ``text_chars``：文本层非空白字符数（含隐形 Tr3 文本）；
+        - ``image_coverage``：图像 bbox 并集面积 / 页面面积，裁到页面内，0..1；
+        - ``drawing_count``：矢量路径数（``get_drawings`` 条目数）；
+        - ``kind``：``"text"`` / ``"scan"`` / ``"mixed"`` / ``"vector"`` /
+          ``"blank"``；``"vector"`` 指文字已转曲线的纯矢量页（文本不足 20 字符
+          且路径数 >= ``VECTOR_TEXT_MIN_DRAWINGS``）；
+        - ``needs_ocr``：``kind`` 为 ``"scan"`` / ``"mixed"`` / ``"vector"`` 时
+          为 ``True``。
+
+        阈值见模块常量 ``TEXT_LAYER_MIN_CHARS`` / ``SCAN_IMAGE_COVERAGE`` /
+        ``MIXED_MAX_CHARS`` / ``VECTOR_TEXT_MIN_DRAWINGS``。无文本无图且路径很少的
+        页面判 ``"blank"``。
+        """
+        text_chars = sum(1 for ch in self.get_text("text") if not ch.isspace())
+        page = self.rect
+        page_area = page.width * page.height
+        clipped = [
+            (
+                max(x0, page.x0),
+                max(y0, page.y0),
+                min(x1, page.x1),
+                min(y1, page.y1),
+            )
+            for _name, _inline, (x0, y0, x1, y1), _w, _h in self._page.get_image_rects()
+        ]
+        coverage = _union_area(clipped) / page_area if page_area > 0 else 0.0
+        coverage = min(max(coverage, 0.0), 1.0)
+        drawing_count = len(self._page.get_drawings())
+
+        if self.is_image_only or (
+            text_chars < TEXT_LAYER_MIN_CHARS and coverage >= SCAN_IMAGE_COVERAGE
+        ):
+            kind = "scan"
+        elif text_chars < MIXED_MAX_CHARS and coverage >= SCAN_IMAGE_COVERAGE:
+            kind = "mixed"
+        elif (
+            text_chars < TEXT_LAYER_MIN_CHARS
+            and drawing_count >= VECTOR_TEXT_MIN_DRAWINGS
+        ):
+            kind = "vector"
+        elif text_chars == 0 and coverage == 0.0:
+            kind = "blank"
+        else:
+            kind = "text"
+        return {
+            "text_chars": text_chars,
+            "image_coverage": coverage,
+            "drawing_count": drawing_count,
+            "kind": kind,
+            "needs_ocr": kind in ("scan", "mixed", "vector"),
+        }
 
     # --- table detection (PRD §7, M7) ---
     def find_tables(

@@ -23,7 +23,27 @@ feature-complete, but the public API and on-disk formats may still change.
   Fixed are ordinary `cargo test` regression tests that rebuild their inputs
   in code.
 
+- `Page.get_text_layer_profile()` (pdfspine extension): a tolerant,
+  deterministic text-layer check for OCR routing. It returns `text_chars`
+  (non-whitespace characters, invisible `Tr 3` text included),
+  `image_coverage` (union of image bboxes clipped to the page / page area,
+  0..1), `drawing_count`, `kind` (`"text"` / `"scan"` / `"mixed"` /
+  `"vector"` / `"blank"`) and `needs_ocr`; `"vector"` flags pages whose text
+  was outlined to paths (under 20 chars and at least 50 drawings). Unlike the
+  strict `is_image_only`, a scanned page carrying a `re W n` clip, a page number or a watermark is still
+  reported as needing OCR. Thresholds are the module constants
+  `TEXT_LAYER_MIN_CHARS` (20), `SCAN_IMAGE_COVERAGE` (0.5) and
+  `MIXED_MAX_CHARS` (100) and `VECTOR_TEXT_MIN_DRAWINGS` (50) in
+  `pdfspine.document`.
+
 ### Fixed
+
+- **Scanned pages with inherited `/Resources` are classified image-only.** The
+  image-only classifier read `/Resources` from the raw page leaf only, so a
+  scan whose resources sit on the parent `/Pages` node (ISO 32000-1 §7.7.3.4)
+  reported `Page.is_image_only == False` and skipped the native-raster
+  `get_pixmap` fast path. The classifier now falls back to the guarded
+  page-tree inheritance walk.
 
 - **Deep syntactic nesting no longer overflows the stack.** The object parser
   and the content-stream tokenizer descended once per `[` / `<<`, so ~20 000

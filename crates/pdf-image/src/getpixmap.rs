@@ -50,7 +50,14 @@ pub enum PageClass {
 /// with-vector operator, or a `Do` of a non-image XObject).
 #[must_use]
 pub fn classify_page(doc: &DocumentStore, page: &Dict) -> PageClass {
-    let resources = resolve_dict(doc, page, "Resources").unwrap_or_default();
+    // `/Resources` is inheritable (ISO 32000-1 §7.7.3.4): a leaf without its own
+    // entry takes the nearest ancestor `/Pages` node's, via the guarded walk.
+    let resources = resolve_dict(doc, page, "Resources")
+        .or_else(|| match page.get(&Name::new("Parent")) {
+            Some(Object::Reference(parent)) => pdf_core::pagetree::resources(doc, *parent),
+            _ => None,
+        })
+        .unwrap_or_default();
     let content = page_content(doc, page);
     let mut refs: Vec<ObjRef> = Vec::new();
     let mut visited = HashSet::new();

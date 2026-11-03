@@ -2,10 +2,12 @@
 ``Document.to_markdown`` (pdfspine-original extension, not part of the
 PyMuPDF surface).
 
-The source is ``get_text("dict", sort=True)``: block order is the engine's
-reading order (column-aware), lines are already baseline-clustered, and each
+The source is ``get_text("dict", sort=True)``: blocks arrive globally
+re-sorted by their bbox ``(y0, x0)``, which overrides the engine's
+column-aware reading order (only ``sort=False`` keeps it), so side-by-side
+columns interleave row by row. Lines are already baseline-clustered, and each
 span carries ``size`` and style ``flags``. This module only classifies and
-renders; it never re-orders content.
+renders; it never re-orders content beyond that source sort.
 
 Heading levels come from font-size clustering relative to the body size (the
 size class carrying the most characters): every distinct size at or above

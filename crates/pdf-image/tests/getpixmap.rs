@@ -49,6 +49,22 @@ fn build_pdf_with_objects(
     emit_obj4: impl FnOnce(&mut Vec<u8>, &mut [usize; 5]),
 ) -> Vec<u8> {
     let _ = (w, h);
+    build_pdf_with_resources_on(false, content, emit_obj4)
+}
+
+/// [`build_pdf_with_objects`] core. With `inherit`, `/Resources` sits on the
+/// parent `/Pages` node and the leaf page has none (ISO 32000-1 §7.7.3.4).
+fn build_pdf_with_resources_on(
+    inherit: bool,
+    content: &str,
+    emit_obj4: impl FnOnce(&mut Vec<u8>, &mut [usize; 5]),
+) -> Vec<u8> {
+    let resources = "/Resources << /XObject << /Im0 4 0 R >> >>";
+    let (pages_res, page_res) = if inherit {
+        (resources, "")
+    } else {
+        ("", resources)
+    };
     let mut out = Vec::new();
     out.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
     let mut offsets = [0usize; 5];
@@ -57,12 +73,18 @@ fn build_pdf_with_objects(
     out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
 
     offsets[2] = out.len();
-    out.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    out.extend_from_slice(
+        format!("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 {pages_res} >>\nendobj\n")
+            .as_bytes(),
+    );
 
     offsets[3] = out.len();
     out.extend_from_slice(
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
-          /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+        format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
+             {page_res} /Contents 5 0 R >>\nendobj\n"
+        )
+        .as_bytes(),
     );
 
     emit_obj4(&mut out, &mut offsets);
@@ -123,6 +145,40 @@ fn pixmap_imgonly_001_classify_image_only() {
         PageClass::ImageOnly { refs } => assert_eq!(refs.len(), 1),
         PageClass::Vector => panic!("expected image-only"),
     }
+}
+
+// --- PIXMAP-IMGONLY-008: /Resources inherited from the parent /Pages node ---
+
+#[test]
+fn pixmap_imgonly_008_inherited_resources_image_only() {
+    let (w, h) = (8u32, 6u32);
+    let img_data = flate(&sample_rgb(w, h));
+    let pdf =
+        build_pdf_with_resources_on(true, "q 200 0 0 200 0 0 cm /Im0 Do Q", |out, offsets| {
+            offsets[4] = out.len();
+            out.extend_from_slice(
+                format!(
+                    "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode \
+                 /Length {} >>\nstream\n",
+                    img_data.len()
+                )
+                .as_bytes(),
+            );
+            out.extend_from_slice(&img_data);
+            out.extend_from_slice(b"\nendstream\nendobj\n");
+        });
+    let (doc, page) = first_page_dict(&pdf);
+    assert!(
+        page.get(&pdf_core::Name::new("Resources")).is_none(),
+        "fixture leaf must not carry /Resources"
+    );
+    match classify_page(&doc, &page) {
+        PageClass::ImageOnly { refs } => assert_eq!(refs.len(), 1),
+        PageClass::Vector => panic!("expected image-only with inherited resources"),
+    }
+    let pix = page_pixmap(&doc, &page, 1.0, false).unwrap();
+    assert_eq!((pix.width, pix.height), (w, h));
 }
 
 // --- PIXMAP-IMGONLY-002: get_pixmap == decoder output (pixel-equality) -----

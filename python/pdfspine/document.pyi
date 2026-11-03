@@ -32,6 +32,11 @@ PDF_ENCRYPT_AES_256: int
 PDF_ENCRYPT_UNKNOWN: int
 PDF_PERM_ACCESSIBILITY: int
 
+TEXT_LAYER_MIN_CHARS: int
+SCAN_IMAGE_COVERAGE: float
+MIXED_MAX_CHARS: int
+VECTOR_TEXT_MIN_DRAWINGS: int
+
 CS_GRAY: int
 CS_RGB: int
 CS_CMYK: int
@@ -538,6 +543,7 @@ class Page:
     def parent(self) -> "Document | None": ...
     @property
     def is_image_only(self) -> bool: ...
+    def get_text_layer_profile(self) -> dict[str, Any]: ...
     @property
     def first_annot(self) -> Annot | None: ...
     @property
