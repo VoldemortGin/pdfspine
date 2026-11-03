@@ -20,15 +20,17 @@
   worktree, preserving other active tasks. Inspect with
   `git -C /Users/linhan/startup/spine/pdfspine log --oneline --first-parent -6`
   and `git -C /Users/linhan/startup/spine/pdfspine worktree list`.
-- **Released vs unreleased.** The published release is **`v0.12.0`** (annotated
-  tag at commit `972e38c`, 2026-10-03; release run `37115668323`, published via
-  PyPI Trusted Publishing / OIDC; on PyPI as `pdfspine` 0.12.0 — **6 files**:
+- **Released vs unreleased.** The published release is **`v0.12.1`** (annotated
+  tag at commit `195b233`, 2026-11-03; release run `41616629747`, published via
+  PyPI Trusted Publishing / OIDC; on PyPI as `pdfspine` 0.12.1 — **6 files**:
   five cp311-abi3 wheels [macOS x86_64/arm64, manylinux x86_64/aarch64,
-  win_amd64] + sdist; plus a GitHub Release `v0.12.0`). It folds the
-  never-tagged 0.11.3 CJK fix and every post-0.11.2 merge listed under
-  "Published state" below. Before it, **`v0.11.2`** (annotated
+  win_amd64] + sdist; plus a GitHub Release `v0.12.1`). Before it,
+  **`v0.12.0`** (annotated tag at commit `972e38c`, 2026-10-03; release run
+  `37115668323`; GitHub Release `v0.12.0`) folded the never-tagged 0.11.3 CJK
+  fix and every post-0.11.2 merge listed under "Published state" below, on top
+  of **`v0.11.2`** (annotated
   tag at commit `78a64d6`, 2026-09-24; release run `35970760425`; GitHub
-  Release `v0.11.2`) was a bug-fix release
+  Release `v0.11.2`), a bug-fix release
   on top of **`v0.11.1`** (tag `4dd50bd`, 2026-09-23; release run
   `35836561369`; GitHub Release `v0.11.1`), which fixed the `engine="paddle"`
   OCR sort panic (`ocrspine` bumped to `041958a`; engine panics become
@@ -57,11 +59,23 @@
   full-width-title columns) plus Adobe RGB JPEG rendering, OCG Intent
   visibility, the documentation validation baselines and the TableFormer /
   FinTabNet evaluation adapters. Each release is captured under its own `CHANGELOG.md`
-  heading, from `## [0.12.0] — 2026-10-03` back to the 0.9.0 slate under
+  heading, from `## [0.12.1] — 2026-11-03` back to the 0.9.0 slate under
   `## [0.9.0] — 2026-09-15`.
-- **Published state (baseline `v0.12.0`, checked 2026-10-03).** `main` is at or
-  just past the `v0.12.0` baseline (`972e38c`); there is **no `v0.11.3` tag**
-  (that version was folded into 0.12.0) and nothing on PyPI beyond 0.12.0.
+- **Published state (baseline `v0.12.1`, checked 2026-11-03).** `main` is at or
+  just past the `v0.12.1` baseline (`195b233`); there is **no `v0.11.3` tag**
+  (that version was folded into 0.12.0) and nothing on PyPI beyond 0.12.1.
+  - **0.12.1 — published 2026-11-03.** Two feature/fix batches plus release
+    prepare: `511025d` (`classify_page` inherits page-tree `/Resources` in
+    image-only classification; new `Page.get_text_layer_profile()`), `3e70030`
+    (`to_markdown()` uses the engine reading order with `sort=False`, plus
+    `table_format` and `ocr="auto"`; a `garbled` text-layer kind; new
+    `Document.get_text_layer_report()`), version preparation `320546c`
+    (`Cargo.toml` / `Cargo.lock` / `CHANGELOG.md` at 0.12.1) and the clippy fix
+    `195b233` (the tagged commit). Tag `v0.12.1` (`195b233`, annotated tag
+    object `8a44350`), PyPI upload (6 files, release run `41616629747`) and the
+    GitHub Release are done; the published hashes in this section, `PARITY.md`,
+    `docs/index.md` and `docs/validation-baselines.md` were recorded in a
+    follow-up commit after the tag. Coverage is unchanged at 703/769 (91.4%).
   - **0.12.0 — published 2026-10-03.** The release-prepare commit
     folds the unreleased 0.11.3 and everything listed below into one release:
     `Cargo.toml` / `Cargo.lock` are at `0.12.0`, `CHANGELOG.md` has
@@ -167,6 +181,7 @@
   commit was re-pushed with `--no-verify`.
   **The next open backlog item is #3.**
 
+- [x] **Cut release `v0.12.1`** — annotated tag `v0.12.1` at `195b233` (2026-11-03); release run `41616629747` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.12.1`.
 - [x] **Cut release `v0.12.0`** — annotated tag `v0.12.0` at `972e38c` (2026-10-03); release run `37115668323` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.12.0`.
 - [x] **Cut release `v0.11.2`** — annotated tag `v0.11.2` at `78a64d6` (2026-09-24); release run `35970760425` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.11.2`.
 
@@ -779,6 +794,15 @@
 - **After each item lands,** update this §0 and `CHANGELOG.md` `[Unreleased]`.
 
 ## History (completed records, newest first)
+
+### Completed 2026-11-03: v0.12.1 published (tag `v0.12.1` at `195b233`)
+
+- Released `511025d` + `3e70030` + `320546c` + `195b233` as **0.12.1**: release
+  run `41616629747` (Trusted Publishing / OIDC), PyPI `pdfspine` 0.12.1 with 6
+  files (cp311-abi3 wheels macOS x86_64 / arm64, manylinux x86_64 / aarch64,
+  win_amd64, plus sdist), GitHub Release `v0.12.1`. Coverage unchanged at
+  703/769 (91.4%). Published hashes recorded in `PARITY.md`, `docs/index.md`,
+  `docs/validation-baselines.md` and this file.
 
 ### Completed 2026-10-04: resource bounds for content-controlled recursion and work (branch `fix/resource-bounds`, not merged)
 
