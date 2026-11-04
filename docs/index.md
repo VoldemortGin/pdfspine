@@ -70,7 +70,7 @@ The current local source targets **PyMuPDF 1.24.x**. The machine-readable
 | Out-of-scope | 66 | Intentionally never in v1 |
 | **Total baseline** | **769** | **91.4% implemented** |
 
-Published **v0.12.1** at `195b23316423fcac53c42a10b4ad4623520301a0`
+Published **v0.12.2** at `da295c5a3242924ee43a69cf1d190ec8ca65532c`
 has **703/769 (91.4%) implemented, 0 deferred**. The named 2026-09-11 local
 paragraph-dash full gate passed **2,034 Rust /
 1,535 Python tests**, with 68 existing Python skips, including the earlier

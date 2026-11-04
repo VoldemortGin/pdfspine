@@ -5,10 +5,10 @@ published release, and earlier full-suite counts do not describe every later HEA
 
 | Scope | Source | Implemented / baseline | Deferred |
 |---|---|---:|---:|
-| Published v0.12.1 | `195b23316423fcac53c42a10b4ad4623520301a0` | 703 / 769 (91.4%) | 0 |
+| Published v0.12.2 | `da295c5a3242924ee43a69cf1d190ec8ca65532c` | 703 / 769 (91.4%) | 0 |
 | Current local source catalog | [COMPAT.toml](../COMPAT.toml) | 703 / 769 (91.4%) | 0 |
 
-Both retain 66 out-of-scope symbols. The published v0.12.1 catalog now matches
+Both retain 66 out-of-scope symbols. The published v0.12.2 catalog now matches
 the current local source; some implementations, such as replay, use explicitly
 documented pdfspine contracts rather than native-handle compatibility. See
 [PARITY](../PARITY.md) and the [release history](../CHANGELOG.md#0120--2026-10-03).

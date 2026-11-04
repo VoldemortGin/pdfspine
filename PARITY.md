@@ -39,7 +39,7 @@
 
 **Current local source: 703 / 769 implemented (91.4% coverage).**
 
-Published v0.12.1 (`195b23316423fcac53c42a10b4ad4623520301a0`) is
+Published v0.12.2 (`da295c5a3242924ee43a69cf1d190ec8ca65532c`) is
 703/769 (91.4%), with 0 deferred. See
 [validation baselines](docs/validation-baselines.md) for the separate release
 and named local full-gate checkpoints; catalog counts are not full-suite counts.

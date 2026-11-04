@@ -20,11 +20,13 @@
   worktree, preserving other active tasks. Inspect with
   `git -C /Users/linhan/startup/spine/pdfspine log --oneline --first-parent -6`
   and `git -C /Users/linhan/startup/spine/pdfspine worktree list`.
-- **Released vs unreleased.** The published release is **`v0.12.1`** (annotated
-  tag at commit `195b233`, 2026-11-03; release run `41616629747`, published via
-  PyPI Trusted Publishing / OIDC; on PyPI as `pdfspine` 0.12.1 — **6 files**:
+- **Released vs unreleased.** The published release is **`v0.12.2`** (annotated
+  tag at commit `da295c5`, 2026-11-03; release run `41770686471`, published via
+  PyPI Trusted Publishing / OIDC; on PyPI as `pdfspine` 0.12.2 — **6 files**:
   five cp311-abi3 wheels [macOS x86_64/arm64, manylinux x86_64/aarch64,
-  win_amd64] + sdist; plus a GitHub Release `v0.12.1`). Before it,
+  win_amd64] + sdist; plus a GitHub Release `v0.12.2`). Before it,
+  **`v0.12.1`** (annotated tag at commit `195b233`, 2026-11-03; release run
+  `41616629747`; GitHub Release `v0.12.1`) followed
   **`v0.12.0`** (annotated tag at commit `972e38c`, 2026-10-03; release run
   `37115668323`; GitHub Release `v0.12.0`) folded the never-tagged 0.11.3 CJK
   fix and every post-0.11.2 merge listed under "Published state" below, on top
@@ -59,11 +61,24 @@
   full-width-title columns) plus Adobe RGB JPEG rendering, OCG Intent
   visibility, the documentation validation baselines and the TableFormer /
   FinTabNet evaluation adapters. Each release is captured under its own `CHANGELOG.md`
-  heading, from `## [0.12.1] — 2026-11-03` back to the 0.9.0 slate under
+  heading, from `## [0.12.2] — 2026-11-03` back to the 0.9.0 slate under
   `## [0.9.0] — 2026-09-15`.
-- **Published state (baseline `v0.12.1`, checked 2026-11-03).** `main` is at or
-  just past the `v0.12.1` baseline (`195b233`); there is **no `v0.11.3` tag**
-  (that version was folded into 0.12.0) and nothing on PyPI beyond 0.12.1.
+- **Published state (baseline `v0.12.2`, checked 2026-11-03).** `main` is at or
+  just past the `v0.12.2` baseline (`da295c5`); there is **no `v0.11.3` tag**
+  (that version was folded into 0.12.0) and nothing on PyPI beyond 0.12.2.
+  - **0.12.2 — published 2026-11-03.** `00708b4` (`to_markdown`
+    `reading_order="auto"`: PP-DocLayoutV3 region partition + XY-cut region
+    ordering + engine line order inside each region + orphan attachment +
+    abandon-region removal; a 24-page complex Chinese layout evaluation scored
+    21/3/0 vs engine 18/1/5, recorded in the 2026-11-03 section of
+    `docs/reading-order-root-cause.md`), `ccaa955` (release prepare) and
+    `da295c5` (the tagged commit: `get_text("dict"/"rawdict"/"blocks")` and
+    `content_blocks` accept `reading_order`, with public keys `layout_region`
+    / `layout_label` / `layout_title`). Tag `v0.12.2` (`da295c5`, annotated tag
+    object `a5ef201`), PyPI upload (6 files, release run `41770686471`) and the
+    GitHub Release are done; the published hashes were recorded in a follow-up
+    commit after the tag. Coverage is unchanged at 703/769 (91.4%) — the
+    additions are pdfspine-own extensions, not PyMuPDF symbols.
   - **0.12.1 — published 2026-11-03.** Two feature/fix batches plus release
     prepare: `511025d` (`classify_page` inherits page-tree `/Resources` in
     image-only classification; new `Page.get_text_layer_profile()`), `3e70030`
@@ -181,6 +196,7 @@
   commit was re-pushed with `--no-verify`.
   **The next open backlog item is #3.**
 
+- [x] **Cut release `v0.12.2`** — annotated tag `v0.12.2` at `da295c5` (2026-11-03); release run `41770686471` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.12.2`.
 - [x] **Cut release `v0.12.1`** — annotated tag `v0.12.1` at `195b233` (2026-11-03); release run `41616629747` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.12.1`.
 - [x] **Cut release `v0.12.0`** — annotated tag `v0.12.0` at `972e38c` (2026-10-03); release run `37115668323` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.12.0`.
 - [x] **Cut release `v0.11.2`** — annotated tag `v0.11.2` at `78a64d6` (2026-09-24); release run `35970760425` (Trusted Publishing / OIDC); on PyPI (6 files) + GitHub Release `v0.11.2`.
@@ -794,6 +810,15 @@
 - **After each item lands,** update this §0 and `CHANGELOG.md` `[Unreleased]`.
 
 ## History (completed records, newest first)
+
+### Completed 2026-11-03: v0.12.2 published (tag `v0.12.2` at `da295c5`)
+
+- Released `00708b4` + `ccaa955` + `da295c5` as **0.12.2**: release run
+  `41770686471` (Trusted Publishing / OIDC), PyPI `pdfspine` 0.12.2 with 6
+  files (cp311-abi3 wheels macOS x86_64 / arm64, manylinux x86_64 / aarch64,
+  win_amd64, plus sdist), GitHub Release `v0.12.2`. Coverage unchanged at
+  703/769 (91.4%). Published hashes recorded in `PARITY.md`, `docs/index.md`,
+  `docs/validation-baselines.md` and this file.
 
 ### Completed 2026-11-03: v0.12.1 published (tag `v0.12.1` at `195b233`)
 
