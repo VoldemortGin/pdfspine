@@ -10,6 +10,9 @@ class TextBlock:
     number: int
     bbox: Rect
     text: str
+    layout_region: int | None = ...
+    layout_label: str | None = ...
+    layout_title: str | None = ...
 
 @dataclass(frozen=True)
 class ImageBlock:

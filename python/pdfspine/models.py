@@ -21,7 +21,9 @@ class TextBlock:
     """A text content block (``get_text("dict")`` ``type == 0``), typed.
 
     ``text`` is the block's text with span texts concatenated per line and
-    lines joined with newlines.
+    lines joined with newlines. ``layout_region`` / ``layout_label`` /
+    ``layout_title`` mirror the ``get_text("dict", reading_order="layout")``
+    block keys and are ``None`` without a layout reading order.
 
     >>> from pdfspine import Rect, TextBlock
     >>> block = TextBlock(number=0, bbox=Rect(0, 0, 100, 20), text="Hello")
@@ -32,6 +34,9 @@ class TextBlock:
     number: int
     bbox: Rect
     text: str
+    layout_region: int | None = None
+    layout_label: str | None = None
+    layout_title: str | None = None
 
 
 @dataclass(frozen=True)

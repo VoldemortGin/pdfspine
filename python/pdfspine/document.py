@@ -36,7 +36,9 @@ from .constants import (
     CS_GRAY,
     CS_RGB,
     PDF_ANNOT_LINK,
+    TEXT_DEHYPHENATE,
     TEXT_PRESERVE_IMAGES,
+    TEXTFLAGS_BLOCKS,
     TEXTFLAGS_DICT,
 )
 
@@ -2078,6 +2080,8 @@ class Page:
         flags: int | None = None,
         textpage: TextPage | None = None,
         sort: bool = False,
+        reading_order: Literal["auto", "engine", "coords", "layout"] | None = None,
+        layout_options: Mapping[str, object] | None = None,
     ):
         """Extracts text (PyMuPDF ``page.get_text``).
 
@@ -2091,13 +2095,133 @@ class Page:
         layout-preserving text with default tolerances — see
         :meth:`get_text_layout` for the tunable form; ``sort`` is ignored
         because the output is always in visual order.
+
+        ``reading_order`` (pdfspine-original extension; only for ``dict`` /
+        ``rawdict`` / ``blocks``, any other ``option`` raises ``ValueError``)
+        picks the block order the same way as :meth:`to_markdown`; when given,
+        ``sort`` is ignored. ``None`` keeps the ``sort`` behaviour,
+        ``"coords"`` is ``sort=True``, ``"engine"`` is ``sort=False`` (the
+        engine XY-cut order). ``"layout"`` reorders the ``sort=False`` blocks
+        by :meth:`find_layout` regions (``layout_options`` are
+        ``OnnxOptions`` fields, ``ocr_if_no_text`` defaulting to ``False``):
+        regions are read by XY-cut, lines keep engine order inside a region,
+        lines in an ``abandon`` region (headers, footers, page numbers) are
+        removed, and a block holds the lines of one region only. Every text
+        block of ``dict`` / ``rawdict`` then carries ``"layout_region"``
+        (``int``, the region number), ``"layout_label"`` (the region's
+        normalized label such as ``"title"`` / ``"plain text"`` /
+        ``"table"``, or ``"orphan"`` for lines in no region) and, for title
+        regions, ``"layout_title"`` (the raw label, ``"doc_title"`` /
+        ``"paragraph_title"``); heading levels are left to the caller.
+        ``blocks`` keeps its tuple shape, in layout order. ``"auto"`` uses
+        ``"layout"`` and falls back to ``"engine"`` on
+        ``PdfUnsupportedError`` (ONNX runtime or model missing), remembering
+        the fallback on the owning :class:`Document` so later pages do not
+        retry; ``"layout"`` never falls back.
         """
+        if reading_order is not None:
+            if option not in ("dict", "rawdict", "blocks"):
+                raise ValueError(
+                    "reading_order is only supported for get_text('dict' / "
+                    f"'rawdict' / 'blocks'), not {option!r}"
+                )
+            if reading_order not in ("auto", "engine", "coords", "layout"):
+                raise ValueError(f"unknown reading_order {reading_order!r}")
+            layout, order = self._reading_layout(
+                reading_order, layout_options, remembered=True
+            )
+            if layout is not None:
+                return self._layout_text(option, layout, clip, flags, textpage)
+            sort = order == "coords"
         if option == "layout":
             return self.get_text_layout(clip=clip, flags=flags, textpage=textpage)
         tp = textpage._tp if textpage is not None else None
         return self._page.get_text(
             option, clip=_as_clip(clip), flags=flags, textpage=tp, sort=sort
         )
+
+    def _reading_layout(
+        self,
+        order: str,
+        layout_options: Mapping[str, object] | None,
+        *,
+        remembered: bool = False,
+    ) -> tuple[list | None, str]:
+        """The :meth:`find_layout` blocks for ``order`` (``None`` unless
+        ``"layout"`` / ``"auto"``) and the order actually used. ``"auto"``
+        falls back to ``"engine"`` on ``PdfUnsupportedError`` and records it
+        on the owning document; with ``remembered`` a recorded fallback skips
+        the probe."""
+        if order not in ("layout", "auto"):
+            return None, order
+        doc = self._parent
+        if remembered and order == "auto" and doc is not None:
+            if doc._layout_unavailable:
+                return None, "engine"
+        vision = {"ocr_if_no_text": False, **(layout_options or {})}
+        try:
+            return self.find_layout(**vision), "layout"
+        except PdfUnsupportedError:
+            if order == "layout":
+                raise
+            if doc is not None:
+                doc._layout_unavailable = True
+            return None, "engine"
+
+    def _layout_text(self, option: str, layout: list, clip, flags, textpage):
+        """``get_text(option)`` regrouped by the layout regions (see
+        :meth:`get_text`)."""
+        tp = textpage._tp if textpage is not None else None
+        source = "dict" if option == "blocks" else option
+        if option == "blocks" and flags is None:
+            flags = TEXTFLAGS_BLOCKS
+        data = self._page.get_text(
+            source, clip=_as_clip(clip), flags=flags, textpage=tp, sort=False
+        )
+        spans = []
+        if option == "rawdict":
+            # apply_layout reads span "text"; lend it from the chars.
+            for block in data.get("blocks", ()):
+                for line in block.get("lines", ()):
+                    for span in line.get("spans", ()):
+                        span["text"] = "".join(c["c"] for c in span.get("chars", ()))
+                        spans.append(span)
+        data = _apply_layout(data, layout, strategy=_LAYOUT_STRATEGY)
+        for span in spans:
+            del span["text"]
+        for block in data["blocks"]:
+            if "_region" not in block:
+                continue
+            region = block.pop("_region")
+            block.pop("_heading_level", None)
+            label = layout[region].label if region < len(layout) else "orphan"
+            block["layout_region"] = region
+            block["layout_label"] = label
+            if label == "title":
+                block["layout_title"] = layout[region].raw_label
+        if option != "blocks":
+            return data
+        dehyphenate = bool(flags & TEXT_DEHYPHENATE)
+        out = []
+        for block in data["blocks"]:
+            x0, y0, x1, y1 = (float(v) for v in block["bbox"])
+            number = int(block["number"])
+            if block.get("type") == 0:
+                texts = [
+                    "".join(span.get("text", "") for span in line.get("spans", ()))
+                    for line in block.get("lines", ())
+                ]
+                text = ""
+                for i, line_text in enumerate(texts):
+                    if dehyphenate and i + 1 < len(texts) and line_text.endswith("-"):
+                        text += line_text.rstrip("-")
+                    else:
+                        text += line_text + ("\n" if i + 1 < len(texts) else "")
+                out.append((x0, y0, x1, y1, text + "\n", number, 0))
+            elif block.get("type") == 1:
+                marker = f"<image: {block.get('width', 0)}x{block.get('height', 0)}>\n"
+                out.append((x0, y0, x1, y1, marker, number, 1))
+        return out
 
     def get_text_layout(
         self,
@@ -2756,7 +2880,13 @@ class Page:
         self.insert_link(link)
 
     # --- typed page content (pdfspine-original extension) ---
-    def content_blocks(self, sort: bool = True) -> tuple["TextBlock | ImageBlock", ...]:
+    def content_blocks(
+        self,
+        sort: bool = True,
+        *,
+        reading_order: Literal["auto", "engine", "coords", "layout"] | None = None,
+        layout_options: Mapping[str, object] | None = None,
+    ) -> tuple["TextBlock | ImageBlock", ...]:
         """The page's content as typed blocks (pdfspine-original extension).
 
         Converts the ``get_text("dict", sort=sort)`` block sequence into value
@@ -2768,6 +2898,13 @@ class Page:
         :attr:`~pdfspine.models.ImageBlock.image` is ``None`` when the payload
         is unavailable. Blocks of any other type are skipped.
 
+        ``reading_order`` / ``layout_options`` are passed to
+        :meth:`get_text` (``sort`` is ignored when ``reading_order`` is
+        given); with ``"layout"`` (or ``"auto"`` when the model is available)
+        each :class:`~pdfspine.models.TextBlock` carries ``layout_region``,
+        ``layout_label`` and ``layout_title`` from the block's public keys
+        (``None`` otherwise).
+
         >>> import pdfspine
         >>> page = pdfspine.open().new_page(width=300, height=200)
         >>> lines = page.insert_text((50, 100), "Hello", fontsize=12)
@@ -2777,7 +2914,13 @@ class Page:
         'Hello'
         """
         blocks: list[TextBlock | ImageBlock] = []
-        for block in self.get_text("dict", sort=sort)["blocks"]:
+        data = self.get_text(
+            "dict",
+            sort=sort,
+            reading_order=reading_order,
+            layout_options=layout_options,
+        )
+        for block in data["blocks"]:
             block_type = block.get("type")
             bbox = _rect(_rt(block["bbox"]))
             if block_type == 0:
@@ -2786,7 +2929,14 @@ class Page:
                     for line in block.get("lines", ())
                 )
                 blocks.append(
-                    TextBlock(number=int(block["number"]), bbox=bbox, text=text)
+                    TextBlock(
+                        number=int(block["number"]),
+                        bbox=bbox,
+                        text=text,
+                        layout_region=block.get("layout_region"),
+                        layout_label=block.get("layout_label"),
+                        layout_title=block.get("layout_title"),
+                    )
                 )
             elif block_type == 1:
                 payload = block.get("image")
@@ -2819,16 +2969,9 @@ class Page:
         only when placeholders are requested. With ``options.ocr == "auto"``
         a page whose text layer ``needs_ocr`` is read from a PaddleOCR text
         page instead."""
-        order = order or options.reading_order
-        layout = None
-        if order in ("layout", "auto"):
-            vision = {"ocr_if_no_text": False, **(layout_options or {})}
-            try:
-                layout = self.find_layout(**vision)
-            except PdfUnsupportedError:
-                if order == "layout":
-                    raise
-            order = "engine" if layout is None else "layout"
+        layout, order = self._reading_layout(
+            order or options.reading_order, layout_options
+        )
         flags = TEXTFLAGS_DICT
         if not options.images:
             flags &= ~TEXT_PRESERVE_IMAGES
@@ -4591,7 +4734,7 @@ def _text_width(text: str, fontname: str, fontsize: float) -> float:
 class Document:
     """A parsed document (PyMuPDF ``fitz.Document``)."""
 
-    __slots__ = ("_doc", "_name", "_closed")
+    __slots__ = ("_doc", "_name", "_closed", "_layout_unavailable")
 
     def __init__(self, core_doc: "_core.Document", name: str | None = None) -> None:
         self._doc = core_doc
@@ -4599,6 +4742,8 @@ class Document:
         # ``None`` for a stream-opened / new document.
         self._name = name
         self._closed = False
+        # Set when reading_order="auto" found the ONNX layout unavailable.
+        self._layout_unavailable = False
 
     # --- pages ---
     @property

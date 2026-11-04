@@ -573,6 +573,8 @@ class Page:
         flags: int | None = ...,
         textpage: TextPage | None = ...,
         sort: bool = ...,
+        reading_order: Literal["auto", "engine", "coords", "layout"] | None = ...,
+        layout_options: Mapping[str, object] | None = ...,
     ) -> str | list[Any] | dict[str, Any]: ...
     def get_text_layout(
         self,
@@ -675,7 +677,11 @@ class Page:
     def insert_link(self, link: dict[str, Any]) -> None: ...
     def delete_link(self, link: dict[str, Any]) -> None: ...
     def content_blocks(
-        self, sort: bool = ...
+        self,
+        sort: bool = ...,
+        *,
+        reading_order: Literal["auto", "engine", "coords", "layout"] | None = ...,
+        layout_options: Mapping[str, object] | None = ...,
     ) -> tuple[TextBlock | ImageBlock, ...]: ...
     def to_markdown(
         self,

@@ -37,6 +37,19 @@ feature-complete, but the public API and on-disk formats may still change.
   `Document.to_markdown` probes once per call. Explicit `"layout"` never
   falls back.
 
+- `Page.get_text("dict" / "rawdict" / "blocks", reading_order=..., layout_options=...)`
+  and `Page.content_blocks(reading_order=..., layout_options=...)` (pdfspine
+  extension) expose the same orders at block level; any other `option`
+  raises `ValueError`. `None` keeps the `sort` behaviour; when given,
+  `"coords"` / `"engine"` mean `sort=True` / `sort=False` and `sort` is
+  ignored. In `"layout"` / `"auto"` the blocks follow the layout regions
+  with `abandon` lines removed, and each text block carries `layout_region`
+  (`int`), `layout_label` (the normalized region label, `"orphan"` for
+  lines in no region) and, for title regions, `layout_title` (`doc_title` /
+  `paragraph_title`); `blocks` keeps its tuple shape and `TextBlock` gains
+  matching optional fields. An `"auto"` fallback is remembered on the
+  `Document`, so later `get_text` / `content_blocks` calls skip the probe.
+
 ## [0.12.1] — 2026-11-03
 
 ### Added
