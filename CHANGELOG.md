@@ -11,6 +11,8 @@ feature-complete, but the public API and on-disk formats may still change.
 
 ## [Unreleased]
 
+## [0.12.2] — 2026-11-03
+
 ### Added
 
 - `Page.to_markdown` / `Document.to_markdown` / `Document.save_markdown`

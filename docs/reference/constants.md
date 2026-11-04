@@ -375,11 +375,11 @@ The 247 PyMuPDF-compatible module-level constants below are re-exported at the t
 
 | Name | Value |
 |---|---|
-| `VersionBind` | `'0.12.1'` |
+| `VersionBind` | `'0.12.2'` |
 | `VersionDate` | `None` |
-| `VersionFitz` | `'0.12.1'` |
-| `version` | `('0.12.1', '0.12.1', None)` |
-| `version_info` | `('0.12.1', '0.12.1', None)` |
+| `VersionFitz` | `'0.12.2'` |
+| `version` | `('0.12.2', '0.12.2', None)` |
+| `version_info` | `('0.12.2', '0.12.2', None)` |
 
 ## Colorspace singletons & font tables
 
