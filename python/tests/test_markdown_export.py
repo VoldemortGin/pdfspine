@@ -19,6 +19,13 @@ _FONT_KEYS = {name: f"/F{i + 1}".encode() for i, name in enumerate(_FONTS)}
 _CORPUS = Path(__file__).resolve().parents[2] / "fixtures" / "corpus"
 
 
+@pytest.fixture(autouse=True)
+def _no_onnx_models(monkeypatch):
+    """``reading_order="auto"`` (the default) must fall back to ``"engine"``
+    here even when a real ONNX model directory is configured."""
+    monkeypatch.delenv("PDFSPINE_ONNX_MODELS", raising=False)
+
+
 def _encode(text: str) -> bytes:
     out = bytearray()
     for ch in text:

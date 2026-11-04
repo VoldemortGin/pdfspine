@@ -1770,6 +1770,19 @@ def _reading_order(
     return cut(usable) + stray
 
 
+def reading_order_boxes(
+    bboxes: Sequence[Sequence[float]],
+    page_bbox: tuple[float, float, float, float],
+) -> list[int]:
+    """Indices of ``bboxes`` (``x0, y0, x1, y1``) in :func:`_reading_order`'s
+    recursive XY-cut order within ``page_bbox``."""
+    items = [
+        (LayoutBlock(Rect(*(float(v) for v in box[:4])), "plain text", 0.0), {"i": i})
+        for i, box in enumerate(bboxes)
+    ]
+    return [int(info["i"]) for _, info in _reading_order(items, page_bbox)]
+
+
 def _layout_blocks(
     rendered: _RenderedPage, runtime: Any, config: OnnxOptions
 ) -> list[tuple[LayoutBlock, dict[str, Any]]]:

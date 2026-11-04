@@ -2,12 +2,21 @@
 ``Document.to_markdown`` (pdfspine-original extension, not part of the
 PyMuPDF surface).
 
-The source is ``get_text("dict", sort=False)``: blocks arrive in the engine's
-column-aware XY-cut reading order (not the PyMuPDF-compatible ``(y0, x0)``
-re-sort of ``sort=True``, which interleaves side-by-side columns row by row).
-Lines are already baseline-clustered, and each span carries ``size`` and style
-``flags``. This module only classifies and renders; it never re-orders
-content.
+The source is ``get_text("dict")``; ``MarkdownOptions.reading_order`` picks
+the block order the caller feeds in: ``"engine"`` (``sort=False``, the
+engine's column-aware XY-cut order), ``"coords"`` (``sort=True``, the
+PyMuPDF-compatible ``(y0, x0)`` re-sort that interleaves side-by-side columns
+row by row), ``"layout"`` (engine order regrouped by the ONNX layout model in
+``_markdown_layout``) or ``"auto"`` (``"layout"``, falling back to
+``"engine"`` when the ONNX runtime or model is unavailable). Lines are already
+baseline-clustered, and each span carries ``size`` and style ``flags``. This
+module only classifies and renders; it never re-orders content. A text block
+may carry two private keys set by ``_markdown_layout``: ``"_heading_level"``
+makes every line of the block a heading — an ``int`` level or ``"bold"`` (the
+scale's bold-heading level); a level from the size rule still wins — and
+``"_region"`` (layout region number): adjacent blocks of different regions
+never join when either holds such a forced heading line (neighbouring titles
+stay apart); otherwise blocks go through ``_joinable`` as usual.
 
 Heading levels come from font-size clustering relative to the body size (the
 size class carrying the most characters): every distinct size at or above
@@ -65,6 +74,7 @@ class MarkdownOptions:
     table_format: Literal["gfm", "html"] = "gfm"
     ocr: Literal["never", "auto"] = "never"
     ocr_dpi: int = 150
+    reading_order: Literal["auto", "engine", "coords", "layout"] = "auto"
 
     def __post_init__(self) -> None:
         if not 1 <= self.heading_levels <= 6:
@@ -77,6 +87,10 @@ class MarkdownOptions:
             raise ValueError("ocr must be 'never' or 'auto'")
         if self.ocr_dpi <= 0:
             raise ValueError("ocr_dpi must be > 0")
+        if self.reading_order not in ("auto", "engine", "coords", "layout"):
+            raise ValueError(
+                "reading_order must be 'auto', 'engine', 'coords' or 'layout'"
+            )
 
 
 @dataclass(frozen=True)
@@ -118,6 +132,7 @@ class _Line:
     size: float
     runs: list[_Run]
     level: int | None = None
+    forced_level: int | None = None
 
     @property
     def raw(self) -> str:
@@ -292,11 +307,16 @@ def _classify(lines: list[_Line], scale: HeadingScale) -> None:
     rule promotes the block's *leading* run of all-bold, body-size lines when
     it is short (at most two lines / fifteen words), does not end like a
     sentence, and is not a bullet item.
+
+    A line with ``forced_level`` (layout-model title) is always a heading:
+    the size-rule level when there is one, else ``forced_level``.
     """
     for line in lines:
         line.level = scale.size_levels.get(line.size)
         if line.level is not None and _LEADER_RE.search(line.text):
             line.level = None
+        if line.forced_level is not None and line.level is None:
+            line.level = line.forced_level
     if scale.bold_level is None or not lines or lines[0].level is not None:
         return
     run: list[_Line] = []
@@ -325,7 +345,8 @@ def _demote_unlikely_headings(lines: list[_Line]) -> None:
     A run of same-level lines is demoted when it exceeds thirty words, when
     it spans several lines and ends with a period (a lead paragraph set in a
     larger face), or when it carries fewer than three alphanumeric characters
-    (a stray page number at heading size).
+    (a stray page number at heading size). Groups holding a forced
+    (layout-model) heading line are kept.
     """
     index = 0
     while index < len(lines):
@@ -333,7 +354,8 @@ def _demote_unlikely_headings(lines: list[_Line]) -> None:
         end = index
         while end < len(lines) and lines[end].level == level:
             end += 1
-        if level is not None:
+        forced = any(line.forced_level is not None for line in lines[index:end])
+        if level is not None and not forced:
             group = lines[index:end]
             text = " ".join(line.text for line in group)
             alnum = sum(ch.isalnum() for ch in text)
@@ -584,8 +606,15 @@ def _joinable(
     nesting depth is measured against the first item even when the engine
     split the items into blocks); and a wrapped heading — the next block at
     the same heading size, within 1.5 line heights, whose text has not ended
-    — is joined into one heading.
+    — is joined into one heading, as are blocks made only of forced
+    (layout-model) heading lines (``render_page`` only asks this within one
+    layout region). A block after a bullet-only line continues it (the
+    glyph sits in its own block or layout region).
     """
+    if all(line.forced_level is not None for line in (*pending, *lines)):
+        return True
+    if _BULLET_ONLY_RE.match(pending[-1].text):
+        return True
     if _all_mono(pending) and _all_mono(lines):
         return True
     head = _list_marker(lines[0].raw)
@@ -638,6 +667,7 @@ def render_page(
     emitted = [False] * len(tables)
     image_index = 0
     pending: list[_Line] = []
+    pending_region: object = None
 
     def flush() -> None:
         chunks.extend(render_lines(pending, scale, options))
@@ -648,10 +678,17 @@ def render_page(
             emitted[index] = True
             chunks.append(tables[index].markdown.strip())
 
-    def extend(lines: list[_Line]) -> None:
-        if pending and lines and not _joinable(pending, lines, scale):
+    def extend(lines: list[_Line], region: object) -> None:
+        nonlocal pending_region
+        if not lines:
+            return
+        across = region != pending_region and any(
+            line.forced_level is not None for line in (*pending, *lines)
+        )
+        if pending and (across or not _joinable(pending, lines, scale)):
             flush()
         pending.extend(lines)
+        pending_region = region
 
     for block in data.get("blocks", ()):
         block_type = block.get("type")
@@ -667,21 +704,27 @@ def render_page(
         if block_type != 0:
             continue
         group: list[_Line] = []
+        region = block.get("_region")
+        forced = block.get("_heading_level")
+        if forced == "bold":
+            forced = scale.bold_level or len(scale.size_levels) + 1
         for raw in block.get("lines", ()):
             line = _line_from_dict(raw)
             if line is None:
                 continue
+            if forced is not None:
+                line.forced_level = min(int(forced), options.heading_levels)
             table_index = next(
                 (i for i, t in enumerate(tables) if _inside(line.center, t.bbox)), None
             )
             if table_index is None:
                 group.append(line)
                 continue
-            extend(group)
+            extend(group, region)
             group = []
             flush()
             emit_table(table_index)
-        extend(group)
+        extend(group, region)
     flush()
 
     for index in sorted(range(len(tables)), key=lambda i: tables[i].bbox[1]):

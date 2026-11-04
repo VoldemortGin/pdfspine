@@ -1088,3 +1088,18 @@ mismatch 继续排除，未改冻结 manifest 或 fixture。
 Python **1227 passed / 66 skipped**；fmt、clippy `-D warnings`、cargo-deny、
 ruff、mypy、drift guards 与 wheel/sdist 隔离安装 smoke 全通过。门禁完成后
 复核源码、测试和实际评分 `_core` SHA 均与 `pmc14-final-build.json` 相同。
+
+## 2026-11-03 版面模型分区 + XY-cut 排区（to_markdown reading_order）
+
+语料 24 页中文复杂版面（吉利 2024 年报 8 页双栏、吉利 2025 ESG 8 页三栏/卡片/侧栏、友邦 2023 披露 8 页单栏多级标题），人工对照 PNG 判定"标题紧跟本节正文、正文不被别栏打断"。
+
+| 方法 | 正确/部分错/错 | 方法 | 正确/部分错/错 |
+|---|---|---|---|
+| A coords | 8/2/14 | E 分区+XY-cut（orphan 参与） | 21/2/1 |
+| B engine | 18/1/5 | F 分区+模型 read_order | 19/3/2 |
+| C 模型块序 | 17/5/2 | **G 分区+XY-cut+orphan 挂靠** | **21/3/0** |
+| D 引擎序+模型标题 | 18/1/5 | | |
+
+G 即 `reading_order="layout"`（`_markdown_layout` `strategy="regions"`）：(1) 行中心落入的最小块即归属，最小块为 `abandon` 则丢行，不做就近归入；(2) 有行的分区按 bbox 递归 XY-cut 排序（`_onnx.reading_order_boxes`），不用模型 read_order；(3) 区内行保持引擎顺序，title 区不与相邻块拼接；(4) 不落入任何块的行按引擎块内连续段成伪块，挂在引擎顺序前一个已归入行所属分区之后（无前驱放页首）。标题层级字号规则优先，模型兜底（`doc_title`→1，`paragraph_title`→粗体级），召回约 65% → 约 97%。实现与 G 参考脚本在 24 页上去标记全文逐字一致（关表格、全文档字号表时 23/24 标题集合一致，差的一页是区内按引擎块渲染使粗体规则多判 2 个标题）。
+
+仍未解决：esg25-p65 侧边竖排标签与正文之间有空列，XY-cut 先切列把 3 个标签堆在一起（只有模型 read_order 能排对）；模型漏判的行标签（esg25-p165 一类）靠 orphan 挂靠和粗体规则兜住，标签被模型完全吞进别的块时仍会错。耗时：`find_layout` 约 0.25 s/页（CPU、Apple Silicon、含 800px 渲染，首次加载 session 约 1.8 s），`to_markdown` 整页约 0.25 s。

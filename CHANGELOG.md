@@ -11,6 +11,30 @@ feature-complete, but the public API and on-disk formats may still change.
 
 ## [Unreleased]
 
+### Added
+
+- `Page.to_markdown` / `Document.to_markdown` / `Document.save_markdown`
+  take `reading_order="auto" | "engine" | "coords" | "layout"` and
+  `layout_options` (pdfspine extension). `"engine"` is the 0.12.1 XY-cut
+  order (`sort=False`), `"coords"` the 0.12.0 `(y0, x0)` re-sort
+  (`sort=True`), `"layout"` reads by `Page.find_layout` regions (ONNX
+  PP-DocLayout; `layout_options` are `OnnxOptions` fields, `ocr_if_no_text`
+  defaulting to `False`) with four rules: (1) each line goes to the
+  smallest region holding its center, and a line whose smallest region is
+  `abandon` (headers, footers, page numbers) is dropped; (2) regions are
+  ordered by recursive XY-cut over their boxes, not by the model's
+  `read_order`; (3) lines keep engine order inside a region; a title region
+  never joins its neighbours (adjacent titles stay apart) while a wrapped
+  title inside one region is one heading; (4) lines in
+  no region form one pseudo-block per engine-block run, placed after the
+  region of the previous claimed line in engine order (page top if none).
+  `title`-region lines are headings: the font-size level if any, else 1
+  (`doc_title`) or the bold-heading level (`paragraph_title`). `"auto"`
+  (the default) uses `"layout"` and falls back to `"engine"` only on
+  `PdfUnsupportedError` from `find_layout` (runtime or model missing);
+  `Document.to_markdown` probes once per call. Explicit `"layout"` never
+  falls back.
+
 ## [0.12.1] — 2026-11-03
 
 ### Added

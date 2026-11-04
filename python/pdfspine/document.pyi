@@ -691,6 +691,8 @@ class Page:
         table_format: Literal["gfm", "html"] = ...,
         ocr: Literal["never", "auto"] = ...,
         ocr_dpi: int = ...,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = ...,
+        layout_options: Mapping[str, object] | None = ...,
     ) -> str: ...
     def link_annotations(self) -> tuple[LinkAnnotation, ...]: ...
     def text_in_rect(self, rect: _Rect, *, sort: str = ...) -> str: ...
@@ -1137,6 +1139,8 @@ class Document:
         table_format: Literal["gfm", "html"] = ...,
         ocr: Literal["never", "auto"] = ...,
         ocr_dpi: int = ...,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = ...,
+        layout_options: Mapping[str, object] | None = ...,
     ) -> str: ...
     def save_markdown(
         self,
@@ -1155,6 +1159,8 @@ class Document:
         table_format: Literal["gfm", "html"] = ...,
         ocr: Literal["never", "auto"] = ...,
         ocr_dpi: int = ...,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = ...,
+        layout_options: Mapping[str, object] | None = ...,
     ) -> None: ...
     def save(
         self,

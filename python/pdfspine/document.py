@@ -20,6 +20,8 @@ from . import _core
 from ._compat_deferred import DEFERRED as _DEFERRED_SYMBOLS
 from ._core import PdfError, PdfUnsupportedError
 from ._layout import layout_text as _layout_text
+from ._markdown_layout import DEFAULT_STRATEGY as _LAYOUT_STRATEGY
+from ._markdown_layout import apply_layout as _apply_layout
 from ._table_slots import TableSnapshot as _TableSnapshot
 from ._table_slots import table_snapshot as _table_snapshot
 from ._markdown import (
@@ -2801,20 +2803,41 @@ class Page:
         return tuple(blocks)
 
     def _markdown_source(
-        self, clip, options: MarkdownOptions
-    ) -> tuple[dict, list[TableRegion]]:
-        """The ``dict`` data (reading order) and detected tables feeding
-        :meth:`to_markdown`. Image payloads are dropped to keep the data
-        light; image blocks themselves are kept only when placeholders are
-        requested. With ``options.ocr == "auto"`` a page whose text layer
-        ``needs_ocr`` is read from a PaddleOCR text page instead."""
+        self,
+        clip,
+        options: MarkdownOptions,
+        layout_options: Mapping[str, object] | None = None,
+        *,
+        order: str | None = None,
+    ) -> tuple[dict, list[TableRegion], str]:
+        """The ``dict`` data (reading order), detected tables and the
+        reading order actually used (``"coords"`` / ``"engine"`` /
+        ``"layout"``) feeding :meth:`to_markdown`. ``order`` overrides
+        ``options.reading_order``; ``"auto"`` falls back to ``"engine"`` only
+        on ``PdfUnsupportedError`` from :meth:`find_layout`. Image payloads
+        are dropped to keep the data light; image blocks themselves are kept
+        only when placeholders are requested. With ``options.ocr == "auto"``
+        a page whose text layer ``needs_ocr`` is read from a PaddleOCR text
+        page instead."""
+        order = order or options.reading_order
+        layout = None
+        if order in ("layout", "auto"):
+            vision = {"ocr_if_no_text": False, **(layout_options or {})}
+            try:
+                layout = self.find_layout(**vision)
+            except PdfUnsupportedError:
+                if order == "layout":
+                    raise
+            order = "engine" if layout is None else "layout"
         flags = TEXTFLAGS_DICT
         if not options.images:
             flags &= ~TEXT_PRESERVE_IMAGES
         textpage = None
         if options.ocr == "auto" and self.get_text_layer_profile()["needs_ocr"]:
             textpage = self.get_textpage_ocr(dpi=options.ocr_dpi, engine="paddle")
-        data = self.get_text("dict", clip=clip, flags=flags, textpage=textpage)
+        data = self.get_text(
+            "dict", clip=clip, flags=flags, textpage=textpage, sort=order == "coords"
+        )
         # The dict is already clipped per character; the bbox filters below
         # stay as an idempotent guard.
         cr = _rt(clip) if clip is not None else None
@@ -2832,6 +2855,8 @@ class Page:
                 ]
             blocks.append(block)
         data["blocks"] = blocks
+        if layout is not None:
+            data = _apply_layout(data, layout, strategy=_LAYOUT_STRATEGY)
         regions: list[TableRegion] = []
         if options.tables:
             px0, py0, px1, py1 = cr if cr is not None else _rt(self.rect)
@@ -2845,7 +2870,7 @@ class Page:
                         else table.to_markdown()
                     )
                     regions.append(TableRegion(bbox, rendered))
-        return data, regions
+        return data, regions, order
 
     def to_markdown(
         self,
@@ -2861,14 +2886,14 @@ class Page:
         table_format: Literal["gfm", "html"] = "gfm",
         ocr: Literal["never", "auto"] = "never",
         ocr_dpi: int = 150,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = "auto",
+        layout_options: Mapping[str, object] | None = None,
     ) -> str:
         """The page as Markdown for RAG / LLM pipelines (pdfspine-original
         extension).
 
-        Walks ``get_text("dict")`` (``sort=False``) in the engine's
-        column-aware XY-cut reading order — not the PyMuPDF ``(y0, x0)``
-        re-sort, which interleaves side-by-side columns; nothing is re-ordered
-        here — and renders:
+        Walks ``get_text("dict")`` in the order chosen by ``reading_order``
+        and renders:
 
         * **Headings** — font sizes are clustered to the nearest half point;
           the class carrying the most characters is the *body size*. Every
@@ -2919,6 +2944,31 @@ class Page:
         the native page. OCR errors (e.g. ``PdfUnsupportedError`` when the
         engine is unavailable) propagate; they are not swallowed.
 
+        ``reading_order`` picks the block order:
+
+        * ``"engine"`` — ``get_text("dict", sort=False)``: the engine's
+          column-aware XY-cut order (the 0.12.1 behaviour).
+        * ``"coords"`` — ``sort=True``: the PyMuPDF ``(y0, x0)`` re-sort,
+          which interleaves side-by-side columns (the 0.12.0 behaviour).
+        * ``"layout"`` — regions from :meth:`find_layout` (the opt-in ONNX
+          PP-DocLayout model): each line goes to the smallest region holding
+          its center (an ``abandon`` region — running headers, footers, page
+          numbers — drops it); regions are read in recursive XY-cut order of
+          their boxes, lines inside a region in engine order; lines in no
+          region follow the region of the previous line in engine order.
+          Lines in a ``title`` region are headings: the size-rule level, else
+          1 (``doc_title``) or the bold-heading level (``paragraph_title``).
+          A title region never joins its neighbours. ``layout_options``
+          are :class:`pdfspine.OnnxOptions` fields passed to
+          :meth:`find_layout` (``ocr_if_no_text`` defaults to ``False``).
+          A missing ONNX runtime or model raises ``PdfUnsupportedError``.
+        * ``"auto"`` (default) — ``"layout"`` when the ONNX runtime and model
+          are available, else ``"engine"``: only ``PdfUnsupportedError``
+          from :meth:`find_layout` triggers the fallback, other errors
+          propagate. :meth:`Document.to_markdown` probes once — after the
+          first page falls back, the remaining pages use ``"engine"``
+          directly.
+
         >>> import pdfspine
         >>> page = pdfspine.open().new_page(width=300, height=200)
         >>> n = page.insert_text((20, 40), "Title", fontname="hebo", fontsize=18)
@@ -2940,8 +2990,9 @@ class Page:
             table_format=table_format,
             ocr=ocr,
             ocr_dpi=ocr_dpi,
+            reading_order=reading_order,
         )
-        data, regions = self._markdown_source(clip, options)
+        data, regions, _ = self._markdown_source(clip, options, layout_options)
         scale = compute_heading_scale([data], options)
         return render_page(data, regions, scale, options, page_number=self.number)
 
@@ -5019,13 +5070,18 @@ class Document:
         table_format: Literal["gfm", "html"] = "gfm",
         ocr: Literal["never", "auto"] = "never",
         ocr_dpi: int = 150,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = "auto",
+        layout_options: Mapping[str, object] | None = None,
     ) -> str:
         """The document (or the 0-based ``pages`` given, in that order) as one
         Markdown string (pdfspine-original extension).
 
         Renders every page like :meth:`Page.to_markdown` with the same
-        options (``table_format`` / ``ocr`` / ``ocr_dpi`` included, ``ocr``
-        decided per page), except that the heading scale — body size and the
+        options (``table_format`` / ``ocr`` / ``ocr_dpi`` / ``reading_order`` /
+        ``layout_options`` included, ``ocr`` decided per page; with
+        ``reading_order="auto"`` the ONNX layout fallback is probed once, so
+        after the first page falls back to ``"engine"`` the rest follow
+        without retrying), except that the heading scale — body size and the
         size → level mapping — is computed once over all selected pages, so
         a level means the same thing on every page. Non-empty page fragments
         are joined with ``page_separator`` (a horizontal rule by default);
@@ -5043,12 +5099,18 @@ class Document:
             table_format=table_format,
             ocr=ocr,
             ocr_dpi=ocr_dpi,
+            reading_order=reading_order,
         )
         indices = range(len(self)) if pages is None else [int(p) for p in pages]
         sources = []
+        order = options.reading_order
         for index in indices:
             page = self[index]
-            data, regions = page._markdown_source(clip, options)
+            data, regions, used = page._markdown_source(
+                clip, options, layout_options, order=order
+            )
+            if order == "auto" and used == "engine":
+                order = "engine"
             sources.append((page.number, data, regions))
         scale = compute_heading_scale((data for _, data, _ in sources), options)
         fragments = [
@@ -5075,6 +5137,8 @@ class Document:
         table_format: Literal["gfm", "html"] = "gfm",
         ocr: Literal["never", "auto"] = "never",
         ocr_dpi: int = 150,
+        reading_order: Literal["auto", "engine", "coords", "layout"] = "auto",
+        layout_options: Mapping[str, object] | None = None,
     ) -> None:
         """Writes :meth:`to_markdown` (same arguments) to ``path`` using
         UTF-8 and ``\\n`` newlines; I/O errors propagate."""
@@ -5092,6 +5156,8 @@ class Document:
             table_format=table_format,
             ocr=ocr,
             ocr_dpi=ocr_dpi,
+            reading_order=reading_order,
+            layout_options=layout_options,
         )
         with builtins.open(
             os.fspath(path), "w", encoding="utf-8", newline="\n"
