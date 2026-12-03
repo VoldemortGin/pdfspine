@@ -12,6 +12,7 @@ members = [
     "crates/pdf-render",
     "crates/pdf-ocr",
     "crates/pdf-api",
+    "crates/pdf-ocr-worker",
     "crates/py-bindings",
     "crates/pdf-testdata",
 ]

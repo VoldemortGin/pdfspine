@@ -478,3 +478,75 @@ fn image_only_multi_strip_render_uses_page_canvas() {
         }
     }
 }
+
+/// `get_pixmap(dpi=D)` is defined on the page box, so a single full-page scan
+/// must render at the page canvas too: the native-raster fast path has to
+/// re-base the image raster onto the CropBox before the scale applies.
+#[test]
+fn image_only_single_image_render_uses_page_canvas() {
+    let bytes = image_only_pdf(b"q 100 0 0 100 0 0 cm /A Do Q", 200, 200);
+    let doc = Document::open_bytes(bytes).expect("open");
+    let page = doc.load_page(0).expect("page");
+    assert!(pdf_api::page_is_image_only(&page));
+    for dpi in [72, 144, 288] {
+        let args = pdf_api::RenderArgs {
+            dpi: Some(dpi),
+            ..Default::default()
+        };
+        let pix = pdf_api::page_render(&page, &args).expect("render");
+        let side = 100 * dpi / 72;
+        assert_eq!((pix.width, pix.height), (side, side));
+    }
+}
+
+/// An image whose aspect ratio differs from the page is cropped or letterboxed —
+/// a placement the uniform native-raster fast path cannot express — so the page
+/// canvas still wins through the full renderer.
+#[test]
+fn image_only_non_filling_image_uses_page_canvas() {
+    let bytes = image_only_pdf(b"q 100 0 0 50 0 0 cm /A Do Q", 4, 2);
+    let doc = Document::open_bytes(bytes).expect("open");
+    let page = doc.load_page(0).expect("page");
+    assert!(pdf_api::page_is_image_only(&page));
+    for dpi in [72, 144] {
+        let args = pdf_api::RenderArgs {
+            dpi: Some(dpi),
+            ..Default::default()
+        };
+        let pix = pdf_api::page_render(&page, &args).expect("render");
+        let side = 100 * dpi / 72;
+        assert_eq!((pix.width, pix.height), (side, side));
+    }
+}
+
+/// A 1-page PDF with a single `/A` image XObject of `w`×`h` drawn by `content`
+/// over a 100×100 pt MediaBox.
+fn image_only_pdf(content: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+    stream.extend_from_slice(content);
+    stream.extend_from_slice(b"\nendstream");
+    let samples = vec![0x40u8; w as usize * h as usize * 3];
+    let mut body = format!(
+        "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+         /BitsPerComponent 8 /Length {} >>\nstream\n",
+        samples.len()
+    )
+    .into_bytes();
+    body.extend_from_slice(&samples);
+    body.extend_from_slice(b"\nendstream");
+    build_pdf(
+        &[
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+                  /Resources << /XObject << /A 5 0 R >> >> >>",
+            ),
+            (4, &stream),
+            (5, &body),
+        ],
+        1,
+        "",
+    )
+}
